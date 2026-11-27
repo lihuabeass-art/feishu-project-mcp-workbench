@@ -349,11 +349,8 @@ const ScheduleRowNodeSummary = memo(function ScheduleRowNodeSummary({
   const hiddenNodes = primaryNode ? resolvedNodes.filter((node) => node !== primaryNode) : [];
   return (
     <small className="schedule-row-current schedule-row-current-nodes">
-      {visibleNodes.map((node, index) => (
-        <Fragment key={node.id}>
-          {index > 0 && <span className="schedule-current-node-sep" aria-hidden="true">·</span>}
-          <ScheduleNodeOwners name={node.name} owners={node.owners} style={node.style} isCurrentOwner={node.isCurrentOwner} />
-        </Fragment>
+      {visibleNodes.map((node) => (
+        <ScheduleNodeOwners key={node.id} name={node.name} owners={node.owners} style={node.style} isCurrentOwner={node.isCurrentOwner} />
       ))}
       {hiddenNodes.length > 0 && <ScheduleParallelNodesSummary nodes={resolvedNodes} hiddenNodes={hiddenNodes} />}
       {resolvedNodes.length === 0 && <span className="schedule-node-context-status">{contextMessage}</span>}
