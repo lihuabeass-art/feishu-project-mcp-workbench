@@ -505,7 +505,7 @@ it("共同及个人排期区分同空间同名人员并显示身份不明的负�
   vi.mocked(loadScheduleSession).mockResolvedValue(read);
   await setup();
   expect(screen.getByText(/同名 \(a123456\)、同名 \(b123456\)、尚有负责人身份不明/)).toBeTruthy();
-  expect(screen.getByText(/同名 \(a123456\) 待安排/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^任务二.*开发/ }).textContent).not.toMatch(/同名|待安排/);
   fireEvent.click(screen.getByText("任务一"));
   expect((screen.getByLabelText("开始日期") as HTMLInputElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "人员排期" }));
@@ -1021,14 +1021,14 @@ it("我的排期只展示有本人归属的节点，无人负责和身份不明�
   expect(submitScheduleTargets).not.toHaveBeenCalled();
 });
 
-it("没有可确认的进行中节点时不猜测节点标签，待安排仍显示负责人", async () => {
+it("我的排期待排期卡片保留节点标签，省略负责人和待安排字样", async () => {
   const read = data(); const base = read.targets[0]; read.people.push({ id: "other", name: "同事" });
   read.targets = [{ ...base, id: "shared", title: "共同任务", identity: { ...identity, scope: "node", owner: "" }, ownerId: null, ownerIds: ["me", "other"], dates: { start: currentWeekDay(0), end: currentWeekDay(0) }, readOnlyReason: "仅可编辑明确属于自己的排期" }, base];
   vi.mocked(loadScheduleSession).mockResolvedValue(read); await setup();
   expect(document.querySelector(".schedule-row-current .schedule-current-node")).toBeNull();
   const pending = screen.getByRole("button", { name: /任务一/ });
   expect(pending.querySelector(".schedule-current-node.is-pending")?.textContent).toBe("开发");
-  expect(pending.querySelector(".schedule-pending-details")?.textContent).toBe("本人 待安排");
+  expect(pending.textContent).not.toMatch(/本人|待安排/);
   fireEvent.click(screen.getByRole("button", { name: /共同任务/ }));
   expect(screen.getByText("仅可编辑明确属于自己的排期")).toBeTruthy();
   expect((screen.getByLabelText("开始日期") as HTMLInputElement).disabled).toBe(true);
@@ -1863,7 +1863,8 @@ it("当前节点缺少完整日期时保留历史排期补充，编辑产生草�
   const calendar = document.querySelector(".schedule-calendar")!;
   await waitFor(() => expect(calendar.querySelectorAll(".schedule-bar")).toHaveLength(1));
   expect(calendar.querySelectorAll(".schedule-bar.is-readonly")).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: /任务一.*开发.*待安排/ }));
+  const pool = within(document.querySelector<HTMLElement>(".schedule-pending")!);
+  fireEvent.click(pool.getByRole("button", { name: /^任务一.*开发/ }));
   fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: currentWeekDay(1) } });
   fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: currentWeekDay(2) } });
   expect(calendar.querySelectorAll(".schedule-bar")).toHaveLength(1);

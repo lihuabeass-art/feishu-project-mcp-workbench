@@ -1657,7 +1657,10 @@ export function SchedulePage({
   };
   const pendingCardDetails = (entry: Entry, owner: string) => {
     const status = dateStatus(entry);
-    if (view === "mine") return `${targetLabel(entry, owner)} ${status}`;
+    if (view === "mine") {
+      if (status === "待安排" && !targetScopeLabel(entry) && !entry.record.unknownOwner) return "";
+      return `${targetLabel(entry, owner)} ${status}`;
+    }
     return [
       entry.record.cacheKind === "detail_node"
         ? "事项详情缓存节点"
@@ -2494,8 +2497,9 @@ export function SchedulePage({
                           <p className="schedule-pool-editable-count">其中 {editablePendingCount} 项可排期</p>
                         )}
                         <SchedulePoolList>
-                          {pendingRows.map(({ entry, owner }, index) => (
-                            <Fragment key={`${entry.id}:${owner}`}>
+                          {pendingRows.map(({ entry, owner }, index) => {
+                            const details = pendingCardDetails(entry, owner);
+                            return <Fragment key={`${entry.id}:${owner}`}>
                               {view === "people" &&
                                 (index === 0 ||
                                   groupKey(pendingRows[index - 1].entry, pendingRows[index - 1].owner) !==
@@ -2526,14 +2530,16 @@ export function SchedulePage({
                                       </span>
                                     )}
                                   </span>
-                                  <span className="schedule-pending-meta">
-                                    {entry.record.nodeName && (
-                                      <span className="schedule-current-node is-pending" style={nodeColorStyle(entry.record)}>
-                                        {entry.record.nodeName}
-                                      </span>
-                                    )}
-                                    <span className="schedule-pending-details">{pendingCardDetails(entry, owner)}</span>
-                                  </span>
+                                  {(entry.record.nodeName || details) && (
+                                    <span className="schedule-pending-meta">
+                                      {entry.record.nodeName && (
+                                        <span className="schedule-current-node is-pending" style={nodeColorStyle(entry.record)}>
+                                          {entry.record.nodeName}
+                                        </span>
+                                      )}
+                                      <span className="schedule-pending-details">{details}</span>
+                                    </span>
+                                  )}
                                   {isCurrentSchedulableStatus(entry.record.nodeStatus) && !entry.record.sourceAggregate && (
                                     <NodeDwellTime startedAt={entry.record.nodeStartedAtMs} />
                                   )}
@@ -2571,8 +2577,8 @@ export function SchedulePage({
                                   </div>
                                 )}
                               </div>
-                            </Fragment>
-                          ))}
+                            </Fragment>;
+                          })}
                           {pendingRows.length === 0 && !teamReadMessage && (
                             <p className="schedule-pool-empty">
                               当前筛选下暂无待排期事项
