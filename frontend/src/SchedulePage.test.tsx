@@ -224,7 +224,7 @@ const confirmSync = () => {
   if (dialog) fireEvent.click(within(dialog).getByRole("button", { name: /确认同步/ }));
 };
 
-it("只在显式展开时读取流程，并隔离切换节点后的迟到返回", async () => {
+it("显式查看流程才读取动作，切换节点弹窗后丢弃旧读取结果", async () => {
   const read = data();
   read.targets.push({ ...read.targets[0], id: "two", identity: { ...identity, node: "n-next" }, nodeName: "后续开发" });
   vi.mocked(loadScheduleSession).mockResolvedValue(read);
@@ -256,13 +256,84 @@ it("只在显式展开时读取流程，并隔离切换节点后的迟到返回"
   expect((inspector.getByLabelText("开始日期") as HTMLInputElement).disabled).toBe(false);
   page.rerender(<StrictMode><SchedulePage {...props} preloadedSession={controller} /></StrictMode>);
   fireEvent.click(inspector.getByRole("button", { name: /后续开发/ }));
-  expect(getWorkflowActions).toHaveBeenCalledTimes(1);
-  expect(inspector.queryByText("正在读取可用动作…")).toBeNull();
-  fireEvent.click(inspector.getByRole("button", { name: "查看可用流程动作", description: "当前节点 后续开发" }));
-  await inspector.findByRole("button", { name: "完成后续开发" });
+  const dialog = within(screen.getByRole("dialog", { name: "后续开发 流程操作" }));
+  await dialog.findByText("完成后续开发");
+  expect(getWorkflowActions).toHaveBeenCalledTimes(2);
   await act(async () => { finishFirst({ version: "old", actions: [firstAction] }); });
-  expect(inspector.queryByRole("button", { name: "完成开发" })).toBeNull();
-  expect(inspector.getByRole("button", { name: "完成后续开发" })).toBeTruthy();
+  expect(screen.queryByText("完成开发")).toBeNull();
+  expect(dialog.getByText("完成后续开发")).toBeTruthy();
+  expect(props.workflow.submit).not.toHaveBeenCalled();
+});
+
+it("从甘特图使用键盘打开对应并行节点的表单，关闭后恢复焦点和草稿", async () => {
+  const read = data();
+  const dates = { start: currentWeekDay(0), end: currentWeekDay(2) };
+  read.targets = [
+    { ...read.targets[0], dates, nodeStatus: "doing" },
+    { ...read.targets[0], id: "test", identity: { ...identity, node: "test" }, nodeName: "联调", nodeStatus: "doing" },
+  ];
+  vi.mocked(loadScheduleSession).mockResolvedValue(read);
+  const submit = vi.fn();
+  vi.mocked(getWorkflowActions).mockResolvedValue({ version: "v1", actions: [
+    { id: "node:confirm:n", kind: "node", label: "完成开发", fields: [] },
+    { id: "node:confirm:test", kind: "node", label: "完成联调", fields: [
+      { key: "note", label: "联调记录", kind: "text", required: true, initial_value: "" },
+    ] },
+    { id: "node:progress:test", kind: "node", label: "同步联调进度", fields: [] },
+  ] });
+  render(<SchedulePage onGuardChange={vi.fn()} requestReload={(reload) => reload()} workflow={{ context: "test", busy: false, submit }} />);
+  const calendar = within(screen.getByRole("region", { name: "排期甘特图" }));
+  const trigger = await calendar.findByRole("button", { name: "联调" });
+  const user = userEvent.setup();
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  const dialog = screen.getByRole("dialog", { name: "联调 流程操作" });
+  const field = await within(dialog).findByLabelText(/联调记录/);
+  expect(within(dialog).queryByText("完成开发")).toBeNull();
+  expect(within(screen.getByLabelText("排期检查器")).getByRole("button", { name: /联调/ }).getAttribute("aria-pressed")).toBe("true");
+
+  fireEvent.change(field, { target: { value: "本机记录" } });
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "联调 流程操作" })).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  await user.keyboard(" ");
+  expect((await within(screen.getByRole("dialog", { name: "联调 流程操作" })).findByLabelText(/联调记录/) as HTMLInputElement).value).toBe("本机记录");
+  expect(submit).not.toHaveBeenCalled();
+  localStorage.clear();
+});
+
+it("并行摘要可打开其他节点，读取失败可重试，多动作等待用户选择", async () => {
+  const read = data();
+  const dates = { start: currentWeekDay(0), end: currentWeekDay(2) };
+  read.targets = ["开发", "联调", "验收"].map((nodeName, index) => ({
+    ...read.targets[0], dates, nodeName, nodeStatus: "doing", id: `target-${index}`,
+    identity: { ...identity, node: `node-${index}` },
+  }));
+  vi.mocked(loadScheduleSession).mockResolvedValue(read);
+  vi.mocked(getWorkflowActions).mockRejectedValueOnce({ kind: "network", message: "temporary error" }).mockResolvedValue({
+    version: "v1", actions: [
+      { id: "node:confirm:node-0", kind: "node", label: "完成开发", fields: [] },
+      { id: "node:confirm:node-2", kind: "node", label: "完成验收", fields: [] },
+      { id: "node:rollback:node-2", kind: "node", label: "回滚验收", fields: [] },
+    ],
+  });
+  const submit = vi.fn();
+  render(<SchedulePage onGuardChange={vi.fn()} requestReload={(reload) => reload()} workflow={{ context: "test", busy: false, submit }} />);
+  const calendar = within(screen.getByRole("region", { name: "排期甘特图" }));
+  const summary = await calendar.findByLabelText("其余 2 个并行节点，共 3 个进行中节点");
+  fireEvent.focus(summary);
+  const nodes = within(await screen.findByRole("group", { name: "并行节点" }));
+  fireEvent.click(nodes.getByRole("button", { name: "验收" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "验收 流程操作" }));
+  expect((await dialog.findByRole("alert")).textContent).toContain("读取流程操作失败");
+  fireEvent.click(dialog.getByRole("button", { name: "重新读取动作" }));
+  await dialog.findByRole("button", { name: "完成验收" });
+  expect(dialog.getByRole("button", { name: "回滚验收" })).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: "完成开发" })).toBeNull();
+  expect(dialog.queryByRole("button", { name: "提交" })).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: "完成验收" }));
+  expect(dialog.getByText("完成验收")).toBeTruthy();
+  expect(submit).not.toHaveBeenCalled();
 });
 
 it("单节点可填写并二次确认，保留排期草稿且仅提交当前流程差异", async () => {
@@ -287,9 +358,9 @@ it("单节点可填写并二次确认，保留排期草稿且仅提交当前流�
     fireEvent.click(await screen.findByText("任务一"));
     const inspector = within(screen.getByLabelText("排期检查器"));
     fireEvent.click(inspector.getByRole("button", { name: "今天" }));
-    const trigger = inspector.getByRole("button", { name: "查看可用流程动作" });
+    const trigger = inspector.getByRole("button", { name: /^开发/ });
     fireEvent.click(trigger);
-    fireEvent.click(await inspector.findByRole("button", { name: "完成开发" }));
+    await screen.findByRole("button", { name: "提交" });
     const form = () => screen.getByRole("dialog", { name: "开发 流程操作" });
     const dialog = within(form());
     expect(dialog.getByText(/此节点有未同步的排期草稿/)).toBeTruthy();
@@ -300,9 +371,9 @@ it("单节点可填写并二次确认，保留排期草稿且仅提交当前流�
     expect(wheel.defaultPrevented).toBe(true);
     fireEvent.keyDown(form(), { key: "Escape" });
     expect(document.activeElement).toBe(trigger);
-    fireEvent.click(inspector.getByRole("button", { name: "完成开发" }));
+    fireEvent.click(trigger);
     const reopened = within(form());
-    expect((reopened.getByLabelText(/设计文档/) as HTMLInputElement).value).toBe("更新后的设计");
+    expect((await reopened.findByLabelText(/设计文档/) as HTMLInputElement).value).toBe("更新后的设计");
     fireEvent.click(reopened.getByRole("button", { name: "提交" }));
     const review = within(await reopened.findByRole("region", { name: "提交前二次确认" }));
     expect(review.getByText("云端设计")).toBeTruthy();
@@ -3721,7 +3792,7 @@ it("我的排期省去行内重复本人头像，优先点亮本人当前节点�
       mine: false,
       dates: { start: currentWeekDay(0), end: currentWeekDay(2) },
     },
-    // 事项 2：2 个并行节点，单行同时展示并以 · 分隔，仅本人节点带 is-mine
+    // 事项 2：2 个并行节点，单行以间距区分，仅本人节点带 is-mine
     {
       ...base,
       id: "item2-qa",
@@ -3827,7 +3898,7 @@ it("我的排期省去行内重复本人头像，优先点亮本人当前节点�
   expect(row2InlineNodes.map((el) => el.textContent)).toEqual(["前端代码研发", "测试用例设计"]);
   expect(row2InlineNodes[0].classList.contains("is-mine")).toBe(true);
   expect(row2InlineNodes[1].classList.contains("is-mine")).toBe(false);
-  expect(row2.querySelector(".schedule-current-node-sep")?.textContent).toBe("·");
+  expect(row2.querySelector(".schedule-row-current-nodes")?.textContent).not.toMatch(/[·•]/);
   expect(row2.querySelector(".schedule-current-nodes-more")).toBeNull();
 
   const row3 = screen.getByRole("button", { name: "历史设计已完成的多并行事项 产品方案设计" }).closest(".schedule-row") as HTMLElement;

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ScheduleAvatar } from "./ScheduleAvatar";
 import type { SchedulePerson } from "./scheduleApi";
@@ -10,11 +10,13 @@ export interface ScheduleCurrentNodeSummaryItem {
   owners: SchedulePerson[];
   style: React.CSSProperties;
   isCurrentOwner?: boolean;
+  onOpen?: (trigger: HTMLElement) => void;
 }
 
 function useAnchoredTooltip(deps: unknown[], interactive = false) {
   const id = useId();
-  const anchor = useRef<HTMLSpanElement>(null);
+  const anchor = useRef<HTMLElement>(null);
+  const setAnchor = useCallback((element: HTMLElement | null) => { anchor.current = element; }, []);
   const tooltip = useRef<HTMLSpanElement>(null);
   const tooltipBoundary = useScrollIsolation(tooltip);
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -34,7 +36,7 @@ function useAnchoredTooltip(deps: unknown[], interactive = false) {
     if (interactive) leaveTimer.current = setTimeout(() => setHovered(false), 120);
     else setHovered(false);
   };
-  const blur = (event: React.FocusEvent<HTMLSpanElement>) => {
+  const blur = (event: React.FocusEvent<HTMLElement>) => {
     if (event.relatedTarget instanceof Node && (anchor.current?.contains(event.relatedTarget) || tooltip.current?.contains(event.relatedTarget))) return;
     setFocused(false);
   };
@@ -66,7 +68,7 @@ function useAnchoredTooltip(deps: unknown[], interactive = false) {
   }, [open]);
 
   const triggerProps = {
-    ref: anchor,
+    ref: setAnchor,
     tabIndex: 0,
     "aria-describedby": open ? id : undefined,
     "aria-keyshortcuts": interactive ? "ArrowDown" : undefined,
@@ -74,7 +76,7 @@ function useAnchoredTooltip(deps: unknown[], interactive = false) {
     onMouseLeave: leave,
     onFocus: () => { setDismissed(false); setFocused(true); },
     onBlur: blur,
-    onKeyDown: (event: React.KeyboardEvent<HTMLSpanElement>) => {
+    onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
       if (interactive && event.key === "ArrowDown" && event.currentTarget === anchor.current) {
         event.preventDefault();
         tooltip.current?.focus();
@@ -86,12 +88,13 @@ function useAnchoredTooltip(deps: unknown[], interactive = false) {
     },
   };
 
-  const renderTooltip = (renderContent: () => ReactNode, extraClassName = "") =>
+  const renderTooltip = (renderContent: () => ReactNode, extraClassName = "", groupLabel?: string) =>
     open && createPortal(
       <span
         ref={tooltipBoundary}
         id={id}
-        role="tooltip"
+        role={groupLabel ? "group" : "tooltip"}
+        aria-label={groupLabel}
         className={`schedule-node-owners-tooltip scroll-isolation-boundary${extraClassName ? ` ${extraClassName}` : ""}`}
         tabIndex={interactive ? 0 : undefined}
         onMouseEnter={interactive ? enter : undefined}
@@ -106,21 +109,27 @@ function useAnchoredTooltip(deps: unknown[], interactive = false) {
       document.body,
     );
 
-  return { triggerProps, renderTooltip };
+  return { id, open, anchor, triggerProps, renderTooltip, dismiss: () => setDismissed(true) };
 }
 
-export function ScheduleNodeOwners({ name, owners, style, isCurrentOwner = false }: {
+export function ScheduleNodeOwners({ name, owners, style, isCurrentOwner = false, onOpen }: {
   name: string;
   owners: SchedulePerson[];
   style: React.CSSProperties;
   isCurrentOwner?: boolean;
+  onOpen?: (trigger: HTMLElement) => void;
 }) {
-  const { triggerProps, renderTooltip } = useAnchoredTooltip([owners]);
+  const { triggerProps, renderTooltip, dismiss } = useAnchoredTooltip([owners]);
+  const className = `schedule-current-node${isCurrentOwner ? " is-mine" : ""}`;
 
   return <>
-    <span {...triggerProps} className={`schedule-current-node${isCurrentOwner ? " is-mine" : ""}`} style={style}>
-      {name}
-    </span>
+    {onOpen ? (
+      <button {...triggerProps} type="button" className={className} style={style} aria-haspopup="dialog" onClick={(event) => {
+        event.stopPropagation();
+        dismiss();
+        onOpen(event.currentTarget);
+      }}>{name}</button>
+    ) : <span {...triggerProps} className={className} style={style}>{name}</span>}
     {renderTooltip(() =>
       owners.map((person) => (
         <span key={person.id || person.name} className="schedule-node-owner">
@@ -136,12 +145,16 @@ export function ScheduleParallelNodesSummary({ nodes, hiddenNodes }: {
   nodes: ScheduleCurrentNodeSummaryItem[];
   hiddenNodes: ScheduleCurrentNodeSummaryItem[];
 }) {
-  const { triggerProps, renderTooltip } = useAnchoredTooltip([nodes, hiddenNodes], true);
+  const { id, open, anchor, triggerProps, renderTooltip, dismiss } = useAnchoredTooltip([nodes, hiddenNodes], true);
+  const hasActions = nodes.some((node) => node.onOpen);
 
   return <>
     <span
       {...triggerProps}
       className="schedule-current-nodes-more"
+      onClick={(event) => event.stopPropagation()}
+      aria-describedby={hasActions ? undefined : triggerProps["aria-describedby"]}
+      aria-controls={hasActions && open ? id : undefined}
       aria-label={`其余 ${hiddenNodes.length} 个并行节点，共 ${nodes.length} 个进行中节点`}
     >
       <span className="schedule-more-dots" aria-hidden="true">
@@ -158,7 +171,14 @@ export function ScheduleParallelNodesSummary({ nodes, hiddenNodes }: {
           className={`schedule-parallel-node-row${node.isCurrentOwner ? " is-mine" : ""}`}
           style={node.style}
         >
-          <span className="schedule-parallel-node-name">{node.name}</span>
+          {node.onOpen ? (
+            <button type="button" className="schedule-parallel-node-name" aria-haspopup="dialog" onClick={(event) => {
+              event.stopPropagation();
+              const trigger = anchor.current ?? event.currentTarget;
+              dismiss();
+              node.onOpen?.(trigger);
+            }}>{node.name}</button>
+          ) : <span className="schedule-parallel-node-name">{node.name}</span>}
           <span className="schedule-parallel-node-owners">
             {node.owners.map((person) => (
               <span key={person.id || person.name} className="schedule-node-owner">
@@ -170,6 +190,7 @@ export function ScheduleParallelNodesSummary({ nodes, hiddenNodes }: {
         </span>
       )),
       "is-parallel-summary",
+      hasActions ? "并行节点" : undefined,
     )}
   </>;
 }

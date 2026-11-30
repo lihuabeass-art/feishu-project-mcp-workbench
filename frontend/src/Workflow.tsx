@@ -45,6 +45,8 @@ export type WorkflowSubmit = (request: WorkflowRequest, actionLabel: string) => 
 export type WorkflowNavigationState = { editing: boolean; dirty: boolean; busy: boolean; uncertain: boolean };
 const nodeActionKinds = ["confirm", "rollback", "progress", "schedule"];
 export const nodeWorkflowActionIds = (nodeId: string) => nodeActionKinds.map((kind) => `node:${kind}:${nodeId}`);
+const isFlowAction = (candidate: WorkflowAction) =>
+  !candidate.id.startsWith("node:progress:") && !candidate.id.startsWith("node:schedule:");
 const canSkipConfirmation = (candidate: WorkflowAction) =>
   candidate.kind === "state" ||
   candidate.id.startsWith("node:confirm:") ||
@@ -78,7 +80,14 @@ export function Workflow({
   available: boolean;
   busy: boolean;
   submit: WorkflowSubmit;
-  scheduleNode?: { id: string; name: string; triggerRef: RefObject<HTMLButtonElement | null>; draftNotice?: string; writeBlocked?: string };
+  scheduleNode?: {
+    id: string;
+    name: string;
+    triggerRef?: RefObject<HTMLButtonElement | null>;
+    dialog?: { trigger: HTMLElement; close: () => void };
+    draftNotice?: string;
+    writeBlocked?: string;
+  };
   requireConfirmation?: boolean;
   onEditorChange?: (open: boolean) => void;
   onInitialReadChange?: (loading: boolean) => void;
@@ -115,8 +124,12 @@ export function Workflow({
   const nodeId = scheduleNode?.id;
   const confirmationRequired = !!scheduleNode || requireConfirmation;
   const scheduleTrigger = scheduleNode?.triggerRef;
+  const directDialog = scheduleNode?.dialog;
+  const directTrigger = directDialog?.trigger;
+  const tryInitialAction = useRef(!!directDialog);
   const actionIds = nodeId ? nodeWorkflowActionIds(nodeId) : undefined;
   const editorOpen = !!action && !!options;
+  const dialogOpen = !!directDialog || editorOpen;
   const writeBlocked = scheduleNode?.writeBlocked;
   const writeBlockedRef = useRef(writeBlocked);
   writeBlockedRef.current = writeBlocked;
@@ -194,6 +207,16 @@ export function Workflow({
           const scoped = scopedOptions(v);
           rememberPendingActions(scoped);
           setOptions(scoped);
+          if (tryInitialAction.current) {
+            tryInitialAction.current = false;
+            const choices = scoped.actions.filter(isFlowAction);
+            const candidate = choices[0];
+            if (choices.length === 1 && !editor.current.busy && !candidate.requires_feishu &&
+              !submissions.has(draftKey(identity, candidate.id)) &&
+              (!candidate.disabled_reason || syncFor(candidate, "progress", scoped) || syncFor(candidate, "schedule", scoped))) {
+              choose(candidate, {}, scoped);
+            }
+          }
         }
       })
       .catch((e) => {
@@ -226,15 +249,15 @@ export function Workflow({
   }, [identity, nodeId]);
 
   useLayoutEffect(() => {
-    if (!editorOpen) return;
-    const trigger = scheduleTrigger?.current ?? editorTrigger.current;
+    if (!dialogOpen) return;
+    const trigger = directTrigger ?? scheduleTrigger?.current ?? editorTrigger.current;
     onEditorChange?.(true);
     editorHeading.current?.focus();
     return () => {
       onEditorChange?.(false);
       if (trigger?.isConnected) trigger.focus();
     };
-  }, [editorOpen, onEditorChange, scheduleTrigger]);
+  }, [dialogOpen, directTrigger, onEditorChange, scheduleTrigger]);
 
   useLayoutEffect(() => {
     if (!loading || !onInitialReadChange) return;
@@ -511,7 +534,7 @@ export function Workflow({
     }
   }
   function choose(next: WorkflowAction, values: Record<string, string> = {}, source = options) {
-    if (!source || busy || flight.current) return;
+    if (!source || editor.current.busy || flight.current) return;
     source = { ...source, version: source.action_versions?.[next.id] ?? source.version };
     refreshUnavailableActions.current = false;
     reads.current += 1;
@@ -853,6 +876,7 @@ export function Workflow({
       setAction(null);
       setReview(null);
       if (cleanupError) setError(cleanupError);
+      else if (directDialog) directDialog.close();
       else setRevision((v) => v + 1);
     } catch (e) {
       const failure = asError(e);
@@ -1115,11 +1139,7 @@ export function Workflow({
       </details>
     );
   }
-  const flowActions = options?.actions.filter(
-    (candidate) =>
-      !candidate.id.startsWith("node:progress:") &&
-      !candidate.id.startsWith("node:schedule:"),
-  );
+  const flowActions = options?.actions.filter(isFlowAction);
   const rollbackActions = flowActions?.filter((candidate) => candidate.id.startsWith("node:rollback:")) ?? [];
   const progressOnly = action?.id.startsWith("node:progress:") ?? false;
   const scheduleOnly = action?.id.startsWith("node:schedule:") ?? false;
@@ -1382,16 +1402,18 @@ export function Workflow({
         knownPendingActions.current.actions.set(candidate.id, candidate.label);
     }
   }
+  const dialogCloseLocked = navigationLocked && (!directDialog || editorOpen);
   function closeEditor() {
-    if (navigationLocked) return;
+    if (dialogCloseLocked) return;
     if (!blocked && !preserveEditorDraft(identity, editor.current)) return;
     reads.current += 1;
     backgroundRead.current = null;
     setAction(null);
     setReview(null);
+    directDialog?.close();
   }
 
-  function renderEditor(form: ReactNode) {
+  function renderDialog(content: ReactNode) {
     return createPortal(
       <div ref={editorBackdrop} className="schedule-dialog-backdrop scroll-isolation-boundary">
         <div className="schedule-dialog schedule-review-dialog schedule-workflow-dialog workflow-dialog" role="dialog" aria-modal="true"
@@ -1417,18 +1439,18 @@ export function Workflow({
               <h2 id={`${fieldId}-schedule-title`} ref={editorHeading} tabIndex={-1}>{scheduleNode ? `${scheduleNode.name} 流程操作` : "流程操作"}</h2>
               <p>{item.name || item.id.work_item_id}</p>
             </div>
-            <button type="button" className="icon-button" disabled={navigationLocked}
+            <button type="button" className="icon-button" disabled={dialogCloseLocked}
               aria-label="关闭流程表单" onClick={closeEditor}><X size={16} /></button>
           </div>
-          {form}
+          {content}
         </div>
       </div>,
       document.body,
     );
   }
-  return (
+  const actionPanel = (
     <section
-      className={`detail-section workflow${action && options ? " workflow-active" : ""}`}
+      className={`detail-section workflow${editorOpen ? " workflow-active" : ""}${directDialog ? " workflow-stage schedule-workflow-actions" : ""}`}
       ref={workflowRef}
     >
       {!nodeId && <h3>流程操作</h3>}
@@ -1438,7 +1460,7 @@ export function Workflow({
         <p className="hint">事项身份不完整，暂不能操作。</p>
       ) : (
         <>
-          {loading && <p className="hint">正在读取可用动作…</p>}
+          {loading && <p className="hint" role={directDialog ? "status" : undefined}>正在读取可用动作…</p>}
           {error && !action && (
             <p className="workflow-error" role="alert">
               {error}
@@ -1559,7 +1581,11 @@ export function Workflow({
               </button>
             </div>
           )}
-          {action && options && renderEditor(
+        </>
+      )}
+    </section>
+  );
+  const form = action && options && (
             <form
               className="workflow-editor"
               onSubmit={(e) => {
@@ -1914,9 +1940,7 @@ export function Workflow({
                 </div>
               </div>
             </form>
-          )}
-        </>
-      )}
-    </section>
   );
+  if (directDialog) return renderDialog(form || actionPanel);
+  return <>{actionPanel}{form && renderDialog(form)}</>;
 }

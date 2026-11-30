@@ -1153,6 +1153,16 @@
   font-weight: 500;
 }
 
+button.schedule-parallel-node-name {
+  padding: 0;
+  text-align: start;
+}
+
+button.schedule-parallel-node-name:is(:hover, :focus-visible) {
+  color: var(--heading);
+  text-decoration: underline;
+}
+
 .schedule-parallel-node-row.is-mine .schedule-parallel-node-name {
   color: var(--heading);
   font-weight: 600;
@@ -2475,6 +2485,11 @@
 }
 
 .schedule-workflow-dialog .workflow-editor {
+  padding: 12px clamp(8px, 3vw, 20px);
+}
+
+.schedule-workflow-dialog .schedule-workflow-actions {
+  border: 0;
   padding: 12px clamp(8px, 3vw, 20px);
 }
 

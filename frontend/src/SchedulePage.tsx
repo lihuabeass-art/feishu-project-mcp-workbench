@@ -69,6 +69,12 @@ import "./schedule.css";
 
 type Entry = ScheduleTarget & { record: ScheduleRecord; resultMessage?: string | null; resultWarning?: string | null };
 type LiveScheduleNode = { entry: Entry; owners: Set<string>; unknownOwner: boolean; mine: boolean };
+type DirectNodeWorkflow = {
+  identity: Entry["identity"];
+  item: WorkflowItem;
+  name: string;
+  trigger: HTMLElement;
+};
 export type ScheduleGuard = { dirty: boolean; busy: boolean; uncertain: boolean; interacting?: boolean; defectWorkflow?: WorkflowNavigationState };
 type Drag = { id: string; kind: "new" | "move" | "start" | "end"; grabbed: string };
 
@@ -82,6 +88,10 @@ function workflowItemFor(entry: Entry): WorkflowItem {
     name: entry.record.title,
   };
 }
+
+const nodeIdentityKey = ({ connection, project, type, item, node }: Entry["identity"]) =>
+  JSON.stringify([connection, project, type, item, node]);
+const nodeKey = (entry: Entry) => nodeIdentityKey(entry.identity);
 
 function nodeWorkflowNeedsVerification(entry: Entry) {
   const identity = itemKey(workflowItemFor(entry));
@@ -305,9 +315,10 @@ function NodeDwellTime({ startedAt }: { startedAt?: number | null }) {
 }
 
 const ScheduleRowNodeSummary = memo(function ScheduleRowNodeSummary({
-  entry, liveNodes, detailNodes, records, highlightOwnerId, highlightMine, personFor, displayPerson, contextMessage,
+  entry, owner, liveNodes, detailNodes, records, highlightOwnerId, highlightMine, personFor, displayPerson, contextMessage, onOpenNode,
 }: {
   entry: Entry;
+  owner: string;
   liveNodes?: Map<string, LiveScheduleNode>;
   detailNodes?: ScheduleCurrentNode[];
   records?: ScheduleRecord[];
@@ -316,6 +327,7 @@ const ScheduleRowNodeSummary = memo(function ScheduleRowNodeSummary({
   personFor: (entry: Entry, id: string) => SchedulePerson | undefined;
   displayPerson: (entry: Entry, id: string) => string;
   contextMessage?: string;
+  onOpenNode?: (entry: Entry, owner: string, id: string, name: string, trigger: HTMLElement) => void;
 }) {
   const currentNodes = sortScheduleCurrentNodes(detailNodes ?? Array.from(liveNodes?.values() || [])
     .map(({ entry, owners, unknownOwner }) => ({ id: entry.identity.node || entry.id,
@@ -340,7 +352,11 @@ const ScheduleRowNodeSummary = memo(function ScheduleRowNodeSummary({
       (highlightOwnerId && (owners.some((person) => person.id === highlightOwnerId) || liveNode?.owners.has(highlightOwnerId))) ||
       (highlightMine && liveNode?.mine),
     );
-    return { id, name, owners: nodeOwners, style: nodeColorStyle({ ...entry.record, nodeName: name }), isCurrentOwner };
+    const nodeId = liveNode ? liveNode.entry.identity.node : id.startsWith("detail-node:") ? "" : id;
+    return {
+      id, name, owners: nodeOwners, style: nodeColorStyle({ ...entry.record, nodeName: name }), isCurrentOwner,
+      onOpen: onOpenNode && nodeId.trim() ? (trigger: HTMLElement) => onOpenNode(entry, owner, nodeId, name, trigger) : undefined,
+    };
   }).sort((a, b) => Number(b.isCurrentOwner) - Number(a.isCurrentOwner));
 
   if (!resolvedNodes.length && !contextMessage) return null;
@@ -350,7 +366,7 @@ const ScheduleRowNodeSummary = memo(function ScheduleRowNodeSummary({
   return (
     <small className="schedule-row-current schedule-row-current-nodes">
       {visibleNodes.map((node) => (
-        <ScheduleNodeOwners key={node.id} name={node.name} owners={node.owners} style={node.style} isCurrentOwner={node.isCurrentOwner} />
+        <ScheduleNodeOwners key={node.id} name={node.name} owners={node.owners} style={node.style} isCurrentOwner={node.isCurrentOwner} onOpen={node.onOpen} />
       ))}
       {hiddenNodes.length > 0 && <ScheduleParallelNodesSummary nodes={resolvedNodes} hiddenNodes={hiddenNodes} />}
       {resolvedNodes.length === 0 && <span className="schedule-node-context-status">{contextMessage}</span>}
@@ -430,10 +446,12 @@ export function SchedulePage({
   const [defectWorkflowLoading, setDefectWorkflowLoading] = useState(false);
   const [selectedPerson, setSelectedPerson] = useState<string | null>(null);
   const [workflowSelection, setWorkflowSelection] = useState("");
+  const [directWorkflow, setDirectWorkflow] = useState<DirectNodeWorkflow | null>(null);
   const [workflowEditorOpen, setWorkflowEditorOpen] = useState(false);
   const [workflowLoading, setWorkflowLoading] = useState(false);
   const workflowPanelId = useId();
   const workflowTrigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { setDirectWorkflow(null); }, [workflow?.context]);
   useWorkflowSubmissions();
   const [localView, setLocalView] = useState<ScheduleMode>("mine");
   const view = viewMode ?? localView;
@@ -555,7 +573,7 @@ export function SchedulePage({
     return [visibleKey, neighbors, scopeReady];
   }, [calendarRead, snapshot, view, calendarContext, peopleCacheContext, windowStart, windowEnd, viewDays, preloadsEnabled]);
   const defectWorkflowInteraction = Boolean(defectWorkflowLoading || defectWorkflow?.editing || defectWorkflow?.busy || defectWorkflow?.uncertain);
-  const workflowInteraction = workflowEditorOpen || workflowLoading || defectWorkflowInteraction || viewSettingsOpen;
+  const workflowInteraction = !!directWorkflow || workflowEditorOpen || workflowLoading || defectWorkflowInteraction || viewSettingsOpen;
   const dirty = entries.some(scheduleChanged);
   const uncertain = entries.some((entry) => entry.result === "uncertain");
   const interacting = reviewOpen || dragging || peopleLoading || datePickerOpen || workflowInteraction;
@@ -591,6 +609,7 @@ export function SchedulePage({
     .map((entry) => scheduleItemKey(entry.identity))), [entries]);
   const protectedPeopleKeys = new Set(localProtectedItems);
   if (selectedPeopleKey && (workflowInteraction || reviewOpen || dragging || datePickerOpen)) protectedPeopleKeys.add(selectedPeopleKey);
+  if (directWorkflow) protectedPeopleKeys.add(scheduleItemKey(directWorkflow.identity));
   const peopleRefresh = usePeopleScheduleRefresh({
     scope: JSON.stringify([peopleCacheContext, read?.sessionId]), connection: read?.connection, user: read?.currentUserId,
     active: view === "people" && itemRefreshReady, checkedAt: read?.readAtMs ?? preloadedSession?.checkedAt, failedKeys: failedPeopleKeys,
@@ -649,14 +668,6 @@ export function SchedulePage({
   const persistentWarnings = Array.from(new Set(entries.flatMap((entry) =>
     entry.resultWarning ? entry.resultWarning.split("\n") : [],
   )));
-  const nodeKey = (entry: Entry) =>
-    JSON.stringify([
-      entry.identity.connection,
-      entry.identity.project,
-      entry.identity.type,
-      entry.identity.item,
-      entry.identity.node,
-    ]);
   const frozenNodes = new Set(entries.filter((entry) => entry.result === "uncertain").map(nodeKey));
 
   useLayoutEffect(() => {
@@ -1191,6 +1202,8 @@ export function SchedulePage({
     const patch = itemPatches?.get(scheduleItemKey(entry.identity));
     return matchesFilters(entry) && !liveSchedules.has(ownerKey) && (!patch || !patch.complete);
   })];
+  const calendarEntriesRef = useRef(calendarEntries);
+  useLayoutEffect(() => { calendarEntriesRef.current = calendarEntries; }, [calendarEntries]);
 
   const personOptions = new Map<string, Set<string>>();
   for (const item of loadedSchedulePeople) {
@@ -1265,13 +1278,13 @@ export function SchedulePage({
       )
       .sort((a, b) => a.name.localeCompare(b.name) || a.group.localeCompare(b.group));
 
-  const selectPersonRow = (entry: Entry, owner: string) => {
+  const selectPersonRow = useCallback((entry: Entry, owner: string) => {
     setPoolSelection(null);
     setDefectSelection(null);
     setSelected(entry.id);
     setSelectedPeopleItem({ target: entry.id, item: { id: workflowItemFor(entry).id, sources: entry.record.sourceIds } });
     setSelectedPerson(view === "people" ? owner : null);
-  };
+  }, [view]);
   const personItemKey = (entry: Entry, owner: string) =>
     JSON.stringify([groupKey(entry, owner), view === "people" ? scheduleItemKey(entry.identity) : itemIdentityKey(entry)]);
 
@@ -1527,6 +1540,9 @@ export function SchedulePage({
     );
   };
   const selectedNodeKey = selectedEntry ? nodeKey(selectedEntry) : "";
+  const directNodeKey = directWorkflow ? nodeIdentityKey(directWorkflow.identity) : "";
+  const canOpenNodeWorkflow = (entry: Entry) => !!workflow && !cachedPeopleRead &&
+    !!entry.identity.project.trim() && !!entry.identity.type.trim() && !!entry.identity.item.trim();
   const workflowKey = workflow && !cachedPeopleRead && selectedEntry &&
     (entries.some((entry) => entry.id === selectedEntry.id) || itemPatches?.has(scheduleItemKey(selectedEntry.identity))) &&
     !selectedEntry.id.startsWith("history:") && selectedEntry.identity.node.trim() &&
@@ -1534,10 +1550,27 @@ export function SchedulePage({
     ? JSON.stringify([workflow.context, selectedNodeKey]) : "";
   const workflowOpen = !!workflowKey && workflowSelection === workflowKey;
   useLayoutEffect(() => { setWorkflowSelection(""); }, [workflowKey]);
-  const nodeHasScheduleDraft = workflowOpen && entries.some((entry) => nodeKey(entry) === selectedNodeKey && scheduleChanged(entry));
-  const workflowWriteBlocked = frozenNodes.has(selectedNodeKey)
+  const workflowDraftNotice = (key: string) =>
+    entries.some((entry) => nodeKey(entry) === key && scheduleChanged(entry))
+      ? "此节点有未同步的排期草稿。草稿会保留，请核对本次流程使用的日期。" : undefined;
+  const workflowWriteBlocked = (key: string) => frozenNodes.has(key)
     ? "此节点的排期提交结果待核实。请先核对飞书排期。"
-    : busy && submittingScheduleNodes.current.has(selectedNodeKey) ? "此节点的排期正在同步，请等待结果。" : undefined;
+    : busy && submittingScheduleNodes.current.has(key) ? "此节点的排期正在同步，请等待结果。" : undefined;
+  const openNodeWorkflow = useCallback((entry: Entry, id: string, name: string, trigger: HTMLElement) => {
+    setWorkflowSelection("");
+    setDirectWorkflow({ identity: { ...entry.identity, node: id }, item: workflowItemFor(entry), name, trigger });
+  }, []);
+  const openCalendarNode = useCallback((row: Entry, owner: string, id: string, name: string, trigger: HTMLElement) => {
+    const item = scheduleItemKey(row.identity);
+    const entry = calendarEntriesRef.current.find((candidate) =>
+      scheduleItemKey(candidate.identity) === item && candidate.identity.node === id &&
+      (view !== "people" || candidate.record.ownerIds.includes(owner) || (!owner && !candidate.record.ownerIds.length)));
+    if (entry) selectPersonRow(entry, owner);
+    openNodeWorkflow(row, id, name, trigger);
+  }, [openNodeWorkflow, selectPersonRow, view]);
+  const canOpenEntryWorkflow = (entry: Entry) => canOpenNodeWorkflow(entry) && !!entry.identity.node.trim() &&
+    !entry.id.startsWith("history:") && !isPastTransitionedNode(entry) &&
+    (entries.some((source) => source.id === entry.id) || !!itemPatches?.has(scheduleItemKey(entry.identity)));
   const siblingNodes = (() => {
     if (!selectedEntry) return [];
     const targetItemKey = itemIdentityKey(selectedEntry);
@@ -2790,9 +2823,11 @@ export function SchedulePage({
                                     </span>
                                   </small>
                                 ) : (
-                                  <ScheduleRowNodeSummary entry={primaryEntry} liveNodes={liveNodes} detailNodes={detailNodes}
+                                  <ScheduleRowNodeSummary entry={primaryEntry} owner={owner} liveNodes={liveNodes} detailNodes={detailNodes}
                                     records={recordsByItem.get(historyKey)} personFor={personFor} displayPerson={displayPerson}
-                                    highlightOwnerId={highlightOwnerId} highlightMine={view === "mine" && !read?.accountError} contextMessage={contextMessage} />
+                                    highlightOwnerId={highlightOwnerId} highlightMine={view === "mine" && !read?.accountError}
+                                    contextMessage={contextMessage}
+                                    onOpenNode={canOpenNodeWorkflow(primaryEntry) ? openCalendarNode : undefined} />
                                 )}
                               </span>
                             </div>
@@ -3116,6 +3151,7 @@ export function SchedulePage({
                               const isCurrent = node.id === selectedEntry.id;
                               const isPast = isPastTransitionedNode(node);
                               const editableNode = canEdit(node);
+                              const opensWorkflow = canOpenEntryWorkflow(node);
                               const dateText = validSchedule(node.dates)
                                 ? node.dates.start === node.dates.end
                                   ? node.dates.start.slice(5)
@@ -3128,7 +3164,13 @@ export function SchedulePage({
                                   className={`schedule-sibling-chip ${isCurrent ? "active" : ""} ${hoveredTarget?.id === node.id && (view !== "people" || hoveredTarget.owner === activePerson) ? "is-hovered" : ""} ${isPast ? "is-past" : editableNode ? "is-editable" : "is-readonly"}`}
                                   style={nodeColorStyle(node.record)}
                                   aria-pressed={isCurrent}
-                                  onClick={() => setSelected(node.id)}
+                                  aria-haspopup={opensWorkflow ? "dialog" : undefined}
+                                  onClick={(event) => {
+                                    setSelected(node.id);
+                                    if (opensWorkflow) {
+                                      openNodeWorkflow(node, node.identity.node, node.record.nodeName || node.record.title, event.currentTarget);
+                                    }
+                                  }}
                                   onMouseEnter={() => highlightTarget(node.id, activePerson)}
                                   onMouseLeave={() => clearTargetHighlight(node.id, activePerson)}
                                 >
@@ -3162,8 +3204,8 @@ export function SchedulePage({
                                       id: selectedEntry.identity.node,
                                       name: selectedEntry.record.nodeName || selectedEntry.record.title,
                                       triggerRef: workflowTrigger,
-                                      draftNotice: nodeHasScheduleDraft ? "此节点有未同步的排期草稿。草稿会保留，请核对本次流程使用的日期。" : undefined,
-                                      writeBlocked: workflowWriteBlocked,
+                                      draftNotice: workflowDraftNotice(selectedNodeKey),
+                                      writeBlocked: workflowWriteBlocked(selectedNodeKey),
                                     }} />
                                 </div>
                               )}
@@ -3291,6 +3333,18 @@ export function SchedulePage({
                 </aside>}
               </div>
             </div>
+
+            {directWorkflow && workflow && (
+              <Workflow key={directNodeKey} item={directWorkflow.item} available busy={workflow.busy} submit={workflow.submit}
+                scheduleNode={{
+                  id: directWorkflow.identity.node,
+                  name: directWorkflow.name,
+                  dialog: { trigger: directWorkflow.trigger, close: () => setDirectWorkflow(null) },
+                  draftNotice: workflowDraftNotice(directNodeKey),
+                  writeBlocked: workflowWriteBlocked(directNodeKey),
+                }}
+              />
+            )}
 
             {reviewOpen &&
               createPortal(
