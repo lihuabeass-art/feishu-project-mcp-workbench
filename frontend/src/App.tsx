@@ -2073,7 +2073,7 @@ function Workspace() {
               </button>
             ))
           ) : (
-            <p className="sidebar-empty">同步后，类型会显示在这里</p>
+            <p className="sidebar-empty">暂无事项类型</p>
           )}
         </div>
         <div className="sidebar-bottom">
