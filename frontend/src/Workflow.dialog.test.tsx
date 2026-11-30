@@ -1,15 +1,51 @@
 // @vitest-environment jsdom
 import { createRef } from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { getWorkflowActions } from "./api";
 import { Workflow } from "./Workflow";
-import type { WorkflowAction } from "./types";
+import type { WorkflowAction, WorkflowOptions } from "./types";
 
 vi.mock("./api", () => ({ getWorkflowActions: vi.fn() }));
 const item = { id: { project_key: "space", work_item_type_key: "issue", work_item_id: "dialog" }, name: "滚动与核对" };
-afterEach(() => { cleanup(); localStorage.clear(); vi.resetAllMocks(); });
+afterEach(() => { cleanup(); localStorage.clear(); vi.resetAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it.each([false, true])("节点弹窗保留加载反馈并衔接同一个表单，减少动态效果偏好=%s", async (reducedMotion) => {
+  let resolveActions!: (value: WorkflowOptions) => void;
+  vi.mocked(getWorkflowActions).mockImplementation(() => new Promise((resolve) => { resolveActions = resolve; }));
+  vi.stubGlobal("matchMedia", vi.fn(() => ({
+    matches: !reducedMotion, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  })));
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.dataset.workflowPhase === "loading" ? 224 : 420;
+  });
+  const close = vi.fn();
+  const cancel = vi.fn();
+  const animate = vi.fn(() => ({ cancel }));
+  const trigger = document.createElement("button");
+  const view = render(<Workflow item={item} available busy={false} submit={vi.fn()}
+    scheduleNode={{ id: "n", name: "开发", dialog: { trigger, close } }} />);
+  const dialog = screen.getByRole("dialog", { name: "开发 流程操作" });
+  Object.defineProperty(dialog, "animate", { value: animate });
+  expect(within(dialog).getByRole("status").textContent).toBe("正在读取可用动作…");
+  expect(dialog.querySelector(".schedule-workflow-skeleton")?.getAttribute("aria-hidden")).toBe("true");
+  expect(within(dialog).getByRole("button", { name: "关闭流程表单" })).toHaveProperty("disabled", false);
+
+  await act(async () => resolveActions({ version: "v1", actions: [
+    { id: "node:confirm:n", kind: "node", label: "完成节点", fields: [{ key: "notes", label: "说明", kind: "text", required: false }] },
+  ] }));
+  expect(screen.getByRole("dialog", { name: "开发 流程操作" })).toBe(dialog);
+  expect(within(dialog).getByRole("textbox", { name: "说明" })).toBeTruthy();
+  expect(within(dialog).queryByText("正在读取可用动作…")).toBeNull();
+  if (reducedMotion) {
+    expect(animate).not.toHaveBeenCalled();
+  } else {
+    expect(animate).toHaveBeenCalledExactlyOnceWith([{ height: "224px" }, { height: "420px" }], expect.any(Object));
+  }
+  view.unmount();
+  expect(cancel).toHaveBeenCalledTimes(reducedMotion ? 0 : 1);
+});
 
 it.each(["state", "node", "schedule-node"] as const)("%s 的填写与核对统一在独立弹层，关闭不触发外层 Escape 并保留草稿", async (kind) => {
   const action: WorkflowAction = { id: kind === "state" ? "state:fix" : "node:confirm:n", kind: kind === "state" ? "state" : "node", label: "处理流程",

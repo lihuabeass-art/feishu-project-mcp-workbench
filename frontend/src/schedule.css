@@ -2490,7 +2490,87 @@ button.schedule-parallel-node-name:is(:hover, :focus-visible) {
 
 .schedule-workflow-dialog .schedule-workflow-actions {
   border: 0;
+  margin: 0;
   padding: 12px clamp(8px, 3vw, 20px);
+}
+
+.schedule-workflow-loading {
+  display: grid;
+  flex-shrink: 0;
+  gap: 14px;
+  padding: 4px 4px 8px;
+  font-size: 12px;
+}
+
+.schedule-workflow-skeleton {
+  --schedule-workflow-sheen: var(--surface-raised);
+  display: grid;
+  gap: 10px;
+}
+
+:root[data-theme="dark"] .schedule-workflow-skeleton {
+  --schedule-workflow-sheen: var(--surface-selected-hover);
+}
+
+.schedule-workflow-skeleton span {
+  min-width: 0;
+  height: 9px;
+  border-radius: 5px;
+  background-color: var(--surface-selected);
+}
+
+.schedule-workflow-skeleton-title {
+  width: min(40%, 128px);
+}
+
+.schedule-workflow-skeleton-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.5fr);
+  align-items: center;
+  gap: 16px;
+}
+
+.schedule-workflow-skeleton-row span:first-child {
+  width: 68%;
+}
+
+.schedule-workflow-skeleton-row span:last-child {
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background-color: var(--surface-soft);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .schedule-workflow-dialog[data-workflow-phase] {
+    animation: schedule-workflow-enter 180ms cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .schedule-workflow-dialog[data-workflow-phase="form"] .workflow-editor,
+  .schedule-workflow-dialog[data-workflow-phase="actions"] .schedule-workflow-actions {
+    animation: schedule-workflow-reveal 190ms ease-out both;
+  }
+
+  .schedule-workflow-skeleton span {
+    background-image: linear-gradient(105deg, transparent 34%, var(--schedule-workflow-sheen) 50%, transparent 66%);
+    background-size: 240% 100%;
+    background-position: 100% 0;
+    animation: schedule-workflow-shimmer 1.5s ease-in-out 1s 4;
+  }
+}
+
+@keyframes schedule-workflow-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes schedule-workflow-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes schedule-workflow-shimmer {
+  to { background-position: 0 0; }
 }
 
 .schedule-workflow-dialog .workflow-warning {

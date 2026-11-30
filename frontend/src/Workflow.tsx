@@ -111,13 +111,16 @@ export function Workflow({
   const [error, setError] = useState("");
   const [returnCheckError, setReturnCheckError] = useState("");
   const [actionOpenError, setActionOpenError] = useState<{ id: string; message: string } | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() =>
+    Boolean(scheduleNode?.dialog && available && item.id.project_key && item.id.work_item_type_key));
   const [fieldBusy, setFieldBusy] = useState<Record<string, boolean>>({});
   const [revision, setRevision] = useState(0);
   const flight = useRef(false);
   const fieldId = useId();
   const workflowRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const loadingHeight = useRef<number | null>(null);
   const editorHeading = useRef<HTMLHeadingElement>(null);
   const editorTrigger = useRef<HTMLElement | null>(null);
   const editorBackdrop = useScrollIsolation();
@@ -130,6 +133,7 @@ export function Workflow({
   const actionIds = nodeId ? nodeWorkflowActionIds(nodeId) : undefined;
   const editorOpen = !!action && !!options;
   const dialogOpen = !!directDialog || editorOpen;
+  const directDialogPhase = directDialog ? (editorOpen ? "form" : loading ? "loading" : "actions") : undefined;
   const writeBlocked = scheduleNode?.writeBlocked;
   const writeBlockedRef = useRef(writeBlocked);
   writeBlockedRef.current = writeBlocked;
@@ -258,6 +262,33 @@ export function Workflow({
       if (trigger?.isConnected) trigger.focus();
     };
   }, [dialogOpen, directTrigger, onEditorChange, scheduleTrigger]);
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!directDialogPhase || !dialog) return;
+    if (directDialogPhase === "loading") {
+      const measure = () => { loadingHeight.current = dialog.offsetHeight; };
+      measure();
+      const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : undefined;
+      observer?.observe(dialog);
+      return () => observer?.disconnect();
+    }
+
+    const from = loadingHeight.current;
+    loadingHeight.current = null;
+    const motion = window.matchMedia?.("(prefers-reduced-motion: no-preference)");
+    const to = dialog.offsetHeight;
+    if (!motion?.matches || !from || !to || from === to || typeof dialog.animate !== "function") return;
+    const animation = dialog.animate([{ height: `${from}px` }, { height: `${to}px` }], {
+      duration: 260, easing: "cubic-bezier(0.2, 0, 0, 1)",
+    });
+    const cancel = () => animation.cancel();
+    motion.addEventListener?.("change", cancel);
+    return () => {
+      motion.removeEventListener?.("change", cancel);
+      cancel();
+    };
+  }, [directDialogPhase]);
 
   useLayoutEffect(() => {
     if (!loading || !onInitialReadChange) return;
@@ -1416,7 +1447,8 @@ export function Workflow({
   function renderDialog(content: ReactNode) {
     return createPortal(
       <div ref={editorBackdrop} className="schedule-dialog-backdrop scroll-isolation-boundary">
-        <div className="schedule-dialog schedule-review-dialog schedule-workflow-dialog workflow-dialog" role="dialog" aria-modal="true"
+        <div ref={dialogRef} className="schedule-dialog schedule-review-dialog schedule-workflow-dialog workflow-dialog"
+          data-workflow-phase={directDialogPhase} role="dialog" aria-modal="true"
           aria-labelledby={`${fieldId}-schedule-title`} onKeyDown={(event) => {
             // 内部 Portal（下拉、图片预览）先处理自己的键盘交互。
             if (!event.currentTarget.contains(event.target as Node)) return;
@@ -1460,7 +1492,16 @@ export function Workflow({
         <p className="hint">事项身份不完整，暂不能操作。</p>
       ) : (
         <>
-          {loading && <p className="hint" role={directDialog ? "status" : undefined}>正在读取可用动作…</p>}
+          {loading && (directDialog ? (
+            <div className="schedule-workflow-loading">
+              <p role="status">正在读取可用动作…</p>
+              <div className="schedule-workflow-skeleton" aria-hidden="true">
+                <span className="schedule-workflow-skeleton-title" />
+                <div className="schedule-workflow-skeleton-row"><span /><span /></div>
+                <div className="schedule-workflow-skeleton-row"><span /><span /></div>
+              </div>
+            </div>
+          ) : <p className="hint">正在读取可用动作…</p>)}
           {error && !action && (
             <p className="workflow-error" role="alert">
               {error}
