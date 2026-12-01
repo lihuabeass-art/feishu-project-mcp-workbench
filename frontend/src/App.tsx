@@ -89,6 +89,7 @@ import { McpConnectionStatus, type ConnectionCheckResult } from "./McpConnection
 import { SettingsSaveStatus, type SaveFeedback } from "./SettingsSaveStatus";
 import { ThemeProvider } from "./ThemeProvider";
 import { ThemeControl } from "./ThemeControl";
+import { WindowControls } from "./WindowControls";
 import { CompactWorkspace } from "./CompactWorkspace";
 import { WorkTypeTabs } from "./WorkTypeTabs";
 import { FilterSchemeMenu } from "./FilterSchemeMenu";
@@ -1979,7 +1980,8 @@ function Workspace() {
           setView("work");
           displayMode.change("full");
         }}
-        windowControls={displayMode.desktop}
+        windowControls={displayMode.desktop && displayMode.windowChrome !== "macos"}
+        nativeTitlebar={displayMode.windowChrome === "macos"}
         windowAction={displayMode.windowAction}
         modeBusy={displayMode.busy}
         create={canCreate ? openCreation : undefined}
@@ -1988,7 +1990,7 @@ function Workspace() {
       />
     )}
     {/* 清单模式只隐藏完整布局，配置编辑器保持挂载，不丢自动保存和失败草稿。 */}
-    <div className="app-shell" hidden={compact}>
+    <div className="app-shell" hidden={compact} data-window-chrome={displayMode.windowChrome}>
       <SettingsSaveStatus
         active={view === "settings"}
         belowNotice={view === "settings" && notice?.tone === "success"}
@@ -2090,7 +2092,7 @@ function Workspace() {
       </aside>
 
       <main className={view === "settings" ? "main main-settings" : "main"}>
-        <header className="topbar">
+        <header className="topbar" data-tauri-drag-region={displayMode.windowChrome ? "deep" : undefined}>
           <span>
             <span className="breadcrumb">个人空间</span>
             <ChevronRight size={13} />
@@ -2102,7 +2104,7 @@ function Workspace() {
                   ? "事项安排"
                 : "连接与配置"}
           </span>
-          <div className="topbar-actions">
+          <div className="topbar-actions" data-tauri-drag-region={displayMode.windowChrome ? "false" : undefined}>
             <span className="topbar-right">
               <Cloud size={15} />
               飞书项目 <i />
@@ -2121,6 +2123,7 @@ function Workspace() {
             >
               <PictureInPicture2 size={16} />
             </button>
+            {!compact && displayMode.windowChrome === "windows" && <WindowControls action={displayMode.windowAction} />}
           </div>
         </header>
         <div className="page">

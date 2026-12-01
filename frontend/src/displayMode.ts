@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
 export type DisplayMode = "full" | "compact";
-export type WindowAction = "drag" | "minimize" | "close";
+export type WindowAction = "drag" | "minimize" | "close" | "togglemaximize";
 type DisplayState = { mode: DisplayMode; pinned: boolean; warning: string | null };
 
 // 浏览器预览没有窗口可改，只切换布局；桌面端由 Rust 保存模式、置顶与两种模式各自的窗口位置。
@@ -33,6 +33,13 @@ const unsaved = "本次切换已生效，但窗口设置未能保存在本机；
 
 export function useDisplayMode(onError: (message: string) => void) {
   const desktop = isTauri();
+  const windowChrome = !desktop
+    ? undefined
+    : /\bWindows\b/.test(navigator.userAgent)
+      ? "windows"
+      : /Macintosh|Mac OS X/.test(navigator.userAgent)
+        ? "macos"
+        : undefined;
   const [state, setState] = useState(() => (desktop ? { mode: "full" as DisplayMode, pinned: true } : loadPreview()));
   const [ready, setReady] = useState(!desktop);
   const [busy, setBusy] = useState(false);
@@ -126,6 +133,7 @@ export function useDisplayMode(onError: (message: string) => void) {
 
   return {
     desktop,
+    windowChrome,
     mode: state.mode,
     pinned: state.pinned,
     ready,

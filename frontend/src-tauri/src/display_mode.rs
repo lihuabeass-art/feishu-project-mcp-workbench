@@ -216,6 +216,11 @@ fn apply(
     if window.is_maximized()? {
         window.unmaximize()?;
     }
+    // macOS 两种模式都使用覆盖式标题栏，保留原生按钮及其位置。
+    #[cfg(target_os = "macos")]
+    window.set_maximizable(mode == Mode::Full)?;
+    // Windows 两种模式都自绘标题栏，窗口创建时已关闭原生标题栏。
+    #[cfg(not(any(windows, target_os = "macos")))]
     window.set_decorations(mode == Mode::Full)?;
     window.set_min_size(Some(LogicalSize::new(spec.min_width, spec.min_height)))?;
     let (width, height) = target
@@ -384,6 +389,10 @@ pub async fn set_display_mode(
     mode: Mode,
 ) -> Result<DisplayState, String> {
     let mut stored = store.stored.lock().map_err(|_| "窗口设置暂不可用，请重启应用".to_string())?;
+    #[cfg(target_os = "macos")]
+    if mode == Mode::Compact && window.is_fullscreen().map_err(message)? {
+        return Err("请退出 macOS 全屏，再切换到清单模式。".into());
+    }
     if stored.mode != mode {
         let maximized = window.is_maximized().map_err(message)?;
         let current = capture(&window).map_err(message)?;
@@ -425,15 +434,23 @@ pub enum WindowAction {
     Drag,
     Minimize,
     Close,
+    ToggleMaximize,
 }
 
-/// 清单模式隐藏了系统标题栏，拖动、最小化和关闭改由自绘标题栏触发。
+/// 自绘窗口控件与清单标题栏使用同一入口。
 #[tauri::command]
 pub fn window_action(window: WebviewWindow, action: WindowAction) -> Result<(), String> {
     match action {
         WindowAction::Drag => window.start_dragging(),
         WindowAction::Minimize => window.minimize(),
         WindowAction::Close => window.close(),
+        WindowAction::ToggleMaximize => {
+            if window.is_maximized().map_err(message)? {
+                window.unmaximize()
+            } else {
+                window.maximize()
+            }
+        }
     }
     .map_err(message)
 }

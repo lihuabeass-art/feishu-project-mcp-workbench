@@ -96,6 +96,7 @@ export function CompactWorkspace({
   pin,
   expand,
   windowControls,
+  nativeTitlebar,
   windowAction,
   modeBusy,
   create,
@@ -122,6 +123,7 @@ export function CompactWorkspace({
   pin: (pinned: boolean) => void;
   expand: () => void;
   windowControls: boolean;
+  nativeTitlebar?: boolean;
   windowAction: (action: WindowAction) => void;
   modeBusy: boolean;
   create?: () => void;
@@ -230,11 +232,11 @@ export function CompactWorkspace({
   }, [showDetail, selectedKey]);
 
   return (
-    <div className="list-mode-shell" ref={shellRef}>
+    <div className="list-mode-shell" ref={shellRef} data-window-chrome={nativeTitlebar ? "macos" : undefined}>
       <header
         className="list-mode-titlebar"
         onMouseDown={(event) => {
-          if (event.button === 0 && event.detail < 2 && !(event.target as HTMLElement).closest("button"))
+          if (event.button === 0 && event.detail < 2 && !(event.target as Element).closest("button"))
             windowAction("drag");
         }}
       >

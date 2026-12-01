@@ -289,6 +289,9 @@ input {
     radial-gradient(ellipse at 10% 5%, var(--app-glow), transparent 45%),
     var(--app-bg);
 }
+.app-shell[data-window-chrome] {
+  --desktop-topbar-height: 64px;
+}
 .sidebar {
   width: clamp(180px, 17vw, 216px);
   flex-shrink: 0;
@@ -302,6 +305,9 @@ input {
   background: linear-gradient(165deg, var(--sidebar-start), var(--sidebar-end));
   -webkit-backdrop-filter: blur(30px);
   backdrop-filter: blur(30px);
+}
+.app-shell[data-window-chrome="macos"] .sidebar {
+  padding-top: 40px;
 }
 .brand {
   display: flex;
@@ -1297,7 +1303,7 @@ input {
   container: workspace / inline-size;
 }
 .topbar {
-  height: 64px;
+  height: var(--desktop-topbar-height, 64px);
   padding: 0 clamp(14px, 2vw, 36px);
   display: flex;
   align-items: center;
@@ -1305,6 +1311,35 @@ input {
   border-bottom: 1px solid var(--line);
   font-size: 11px;
   color: var(--text-secondary);
+}
+.app-shell[data-window-chrome] .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 16;
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  user-select: none;
+}
+.app-shell[data-window-chrome="windows"] .topbar {
+  app-region: drag;
+}
+.app-shell[data-window-chrome="windows"] .topbar-actions {
+  app-region: no-drag;
+}
+.window-controls {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--line);
+}
+.window-controls .icon-button {
+  color: var(--text-secondary);
+}
+.window-controls .window-close:hover:not(:disabled) {
+  background: var(--error-bg);
+  color: var(--error-text);
 }
 .topbar > span {
   display: flex;
@@ -1454,7 +1489,7 @@ input {
 }
 .work-panel-header {
   position: sticky;
-  top: 0;
+  top: var(--desktop-topbar-height, 0px);
   z-index: 10;
   border-radius: 13px 13px 0 0;
   background: var(--surface-raised);
@@ -2802,6 +2837,10 @@ input {
   -webkit-user-select: none;
   user-select: none;
 }
+.list-mode-shell[data-window-chrome="macos"] .list-mode-titlebar {
+  /* macOS 原生窗口按钮占用左侧，同行保留清单工具。 */
+  padding-inline-start: 84px;
+}
 .list-mode-brand {
   width: 22px;
   height: 22px;
@@ -2827,6 +2866,11 @@ input {
   font-weight: 500;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+.list-mode-shell[data-window-chrome="macos"] .list-mode-heading > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .list-mode-actions {
   margin-left: auto;

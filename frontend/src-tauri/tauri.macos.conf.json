@@ -12,7 +12,9 @@
         "visible": false,
         "dragDropEnabled": false,
         "transparent": false,
-        "backgroundColor": "#f3f5f3"
+        "backgroundColor": "#f3f5f3",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
       }
     ]
   },

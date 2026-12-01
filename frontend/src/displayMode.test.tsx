@@ -105,3 +105,21 @@ it("自绘标题栏的拖动、最小化与关闭交给桌面端", async () => {
   await act(async () => hook.result.current.windowAction("drag"));
   expect(invoke).toHaveBeenLastCalledWith("window_action", { action: "drag" });
 });
+
+it.each([
+  ["Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "windows"],
+  ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", "macos"],
+])("只在桌面窗口启用对应平台的标题栏布局（%s）", async (agent, chrome) => {
+  const userAgent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue(agent);
+  try {
+    const { hook } = await mount(state("full"));
+    expect(hook.result.current.windowChrome).toBe(chrome);
+    hook.unmount();
+
+    vi.mocked(isTauri).mockReturnValue(false);
+    const preview = renderHook(() => useDisplayMode(vi.fn()));
+    expect(preview.result.current.windowChrome).toBeUndefined();
+  } finally {
+    userAgent.mockRestore();
+  }
+});
