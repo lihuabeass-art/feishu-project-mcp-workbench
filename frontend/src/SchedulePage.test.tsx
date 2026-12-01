@@ -2419,7 +2419,17 @@ it("待排卡片支持快捷排期胶囊落位，单端缺日期的可编辑项�
   vi.mocked(loadScheduleSession).mockResolvedValue(read);
   await setup();
 
+  fireEvent.click(screen.getByRole("button", { name: /任务一/ }));
+  const inspector = within(screen.getByLabelText("排期检查器"));
+  const presets = within(inspector.getByRole("group", { name: "快捷排期预设" }));
+  expect(presets.getAllByRole("button").map((button) => button.textContent)).toEqual([
+    "今天", "今明两天", "顺延 +1 天",
+  ]);
+  expect(inspector.queryByText("待安排", { exact: true })).toBeNull();
+
   const partialBtn = screen.getByRole("button", { name: /单端缺结束任务/ });
+  fireEvent.click(partialBtn);
+  expect(inspector.getByText("日期待补齐", { exact: true })).toBeTruthy();
   expect(partialBtn.getAttribute("draggable")).toBe("true");
 
   const transfer = { effectAllowed: "", setData: vi.fn() };
@@ -2430,14 +2440,9 @@ it("待排卡片支持快捷排期胶囊落位，单端缺日期的可编辑项�
   expect((screen.getByLabelText("结束日期") as HTMLInputElement).value).toBe(currentWeekDay(2));
 
   const quickBar = screen.getByLabelText("任务一快捷排期");
+  expect(within(quickBar).getByRole("button", { name: "本周" })).toBeTruthy();
   fireEvent.click(within(quickBar).getByRole("button", { name: "今明" }));
   expect(screen.getByRole("button", { name: /任务一/ }).className).toContain("schedule-bar");
-
-  // 单周视图下点击检查器『排到下周』预设后，自动将日历视窗跳转到下周周一并直接展示长条
-  fireEvent.click(screen.getByRole("button", { name: "排到下周" }));
-  expect(screen.getByRole("button", { name: /任务一/ }).className).toContain("schedule-bar");
-  expect((screen.getByLabelText("开始日期") as HTMLInputElement).value).toBe(currentWeekDay(7));
-  expect((screen.getByLabelText("结束日期") as HTMLInputElement).value).toBe(currentWeekDay(11));
 });
 
 it("提交前二次确认弹层严格区分本次新增（含纯空白原值）、本次修改（含单端原值）与沿用云端，新增无空对比框且不扩大写入范围，并完整隔离弹层滚动", async () => {

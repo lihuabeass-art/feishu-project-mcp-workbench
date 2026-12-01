@@ -1685,6 +1685,7 @@ export function SchedulePage({
       }[state || "unknown"] || "未知");
     return `开始：${entry.dates.start || label(entry.record.startState)}；结束：${entry.dates.end || label(entry.record.endState)}`;
   };
+  const selectedDateStatus = selectedEntry && dateStatus(selectedEntry);
   const pendingCardDetails = (entry: Entry, owner: string) => {
     const status = dateStatus(entry);
     if (view === "mine") {
@@ -3249,20 +3250,6 @@ export function SchedulePage({
                               <button
                                 type="button"
                                 className="secondary"
-                                onClick={() => applyQuickPreset(selectedEntry.id, "thisWeek")}
-                              >
-                                本周内
-                              </button>
-                              <button
-                                type="button"
-                                className="secondary"
-                                onClick={() => applyQuickPreset(selectedEntry.id, "nextWeek")}
-                              >
-                                排到下周
-                              </button>
-                              <button
-                                type="button"
-                                className="secondary"
                                 disabled={!validSchedule(selectedEntry.dates)}
                                 onClick={() => applyQuickPreset(selectedEntry.id, "plus1")}
                               >
@@ -3309,8 +3296,9 @@ export function SchedulePage({
                           )}
                         </section>
                       )}
-                      {(view !== "mine" || !validSchedule(selectedEntry.dates)) && (
-                        <p>{dateStatus(selectedEntry)}</p>
+                      {selectedDateStatus && selectedDateStatus !== "待安排" &&
+                        (view !== "mine" || !validSchedule(selectedEntry.dates)) && (
+                        <p>{selectedDateStatus}</p>
                       )}
                       {(selectedScopeLabel || selectedEntry.record.fetchedAt) && (
                         <details key={selectedEntry.id} className="schedule-read-meta">

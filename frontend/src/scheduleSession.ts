@@ -6,7 +6,7 @@ export interface ScheduleDates {
 
 export type ScheduleResult = "accepted" | "failed" | "uncertain" | "unsent";
 export type ScheduleReviewKind = "added" | "modified" | "unchanged";
-export type ScheduleQuickPreset = "today" | "twoDays" | "thisWeek" | "nextWeek" | "plus1";
+export type ScheduleQuickPreset = "today" | "twoDays" | "thisWeek" | "plus1";
 export interface ScheduleIdentity {
   connection: string;
   project: string;
@@ -98,11 +98,6 @@ export function applyQuickSchedulePreset(
     const friNum = monNum + 4;
     const end = dayString(todayNum <= friNum ? friNum : monNum + 6);
     return validSchedule({ start: today, end }) ? { start: today, end } : null;
-  }
-  if (preset === "nextWeek") {
-    const start = dayString(monNum + 7);
-    const end = dayString(monNum + 11);
-    return validSchedule({ start, end }) ? { start, end } : null;
   }
   const start = dayNumber(dates.start);
   const end = dayNumber(dates.end);

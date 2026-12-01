@@ -121,7 +121,6 @@ describe("事项安排会话", () => {
     expect(applyQuickSchedulePreset({ start: "", end: "" }, "twoDays", "2026-11-11")).toEqual({ start: "2026-11-11", end: "2026-11-12" });
     expect(applyQuickSchedulePreset({ start: "", end: "" }, "thisWeek", "2026-11-11")).toEqual({ start: "2026-11-11", end: "2026-11-13" });
     expect(applyQuickSchedulePreset({ start: "", end: "" }, "thisWeek", "2026-11-14")).toEqual({ start: "2026-11-14", end: "2026-11-15" });
-    expect(applyQuickSchedulePreset({ start: "", end: "" }, "nextWeek", "2026-11-14")).toEqual({ start: "2026-11-16", end: "2026-11-20" });
     expect(applyQuickSchedulePreset({ start: "2026-11-12", end: "2026-11-14" }, "plus1", "2026-11-14")).toEqual({ start: "2026-11-12", end: "2026-11-15" });
     expect(applyQuickSchedulePreset({ start: "", end: "" }, "plus1", "2026-11-14")).toBeNull();
   });
