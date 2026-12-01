@@ -620,6 +620,18 @@
   line-height: 1.45;
 }
 
+.schedule-pending-status {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 7px;
+  min-width: 0;
+}
+
+.schedule-pending-status > small {
+  white-space: nowrap;
+}
+
 .schedule-pending-meta {
   display: flex;
   flex-wrap: wrap;

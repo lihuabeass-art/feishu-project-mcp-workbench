@@ -2530,6 +2530,19 @@ export function SchedulePage({
                         <SchedulePoolList>
                           {pendingRows.map(({ entry, owner }, index) => {
                             const details = pendingCardDetails(entry, owner);
+                            const dwellTime = isCurrentSchedulableStatus(entry.record.nodeStatus) && !entry.record.sourceAggregate
+                              ? <NodeDwellTime startedAt={entry.record.nodeStartedAtMs} />
+                              : null;
+                            const nodeMeta = (entry.record.nodeName || details) && (
+                              <span className="schedule-pending-meta">
+                                {entry.record.nodeName && (
+                                  <span className="schedule-current-node is-pending" style={nodeColorStyle(entry.record)}>
+                                    {entry.record.nodeName}
+                                  </span>
+                                )}
+                                <span className="schedule-pending-details">{details}</span>
+                              </span>
+                            );
                             return <Fragment key={`${entry.id}:${owner}`}>
                               {view === "people" &&
                                 (index === 0 ||
@@ -2561,18 +2574,16 @@ export function SchedulePage({
                                       </span>
                                     )}
                                   </span>
-                                  {(entry.record.nodeName || details) && (
-                                    <span className="schedule-pending-meta">
-                                      {entry.record.nodeName && (
-                                        <span className="schedule-current-node is-pending" style={nodeColorStyle(entry.record)}>
-                                          {entry.record.nodeName}
-                                        </span>
-                                      )}
-                                      <span className="schedule-pending-details">{details}</span>
+                                  {view === "mine" && entry.record.nodeName && dwellTime ? (
+                                    <span className="schedule-pending-status">
+                                      {nodeMeta}
+                                      {dwellTime}
                                     </span>
-                                  )}
-                                  {isCurrentSchedulableStatus(entry.record.nodeStatus) && !entry.record.sourceAggregate && (
-                                    <NodeDwellTime startedAt={entry.record.nodeStartedAtMs} />
+                                  ) : (
+                                    <>
+                                      {nodeMeta}
+                                      {dwellTime}
+                                    </>
                                   )}
                                   {visibleReadOnlyReason(entry.readOnlyReason) &&
                                     entry.readOnlyReason !== "仅可编辑明确属于自己的排期" &&
