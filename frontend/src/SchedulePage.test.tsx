@@ -2301,11 +2301,11 @@ it("待排期空态仅反映左侧清单，切换日历范围不会重新读取�
   vi.mocked(loadScheduleSession).mockResolvedValue(read);
   await setup();
 
-  const empty = screen.getByText("当前筛选下暂无待排期事项");
+  const empty = screen.getByText("暂无待排期事项");
   fireEvent.click(screen.getByRole("button", { name: "双周" }));
-  expect(screen.getByText("当前筛选下暂无待排期事项")).toBe(empty);
+  expect(screen.getByText("暂无待排期事项")).toBe(empty);
   fireEvent.click(screen.getByRole("button", { name: "下一周" }));
-  expect(screen.getByText("当前筛选下暂无待排期事项")).toBe(empty);
+  expect(screen.getByText("暂无待排期事项")).toBe(empty);
   expect(loadScheduleSession).toHaveBeenCalledTimes(1);
 });
 

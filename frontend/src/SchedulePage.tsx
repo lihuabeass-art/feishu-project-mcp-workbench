@@ -2611,7 +2611,7 @@ export function SchedulePage({
                           })}
                           {pendingRows.length === 0 && !teamReadMessage && (
                             <p className="schedule-pool-empty">
-                              当前筛选下暂无待排期事项
+                              暂无待排期事项
                             </p>
                           )}
                         </SchedulePoolList>
