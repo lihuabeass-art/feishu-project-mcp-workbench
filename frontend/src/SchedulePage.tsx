@@ -3338,7 +3338,10 @@ export function SchedulePage({
                 scheduleNode={{
                   id: directWorkflow.identity.node,
                   name: directWorkflow.name,
-                  dialog: { trigger: directWorkflow.trigger, close: () => setDirectWorkflow(null) },
+                  dialog: {
+                    trigger: directWorkflow.trigger,
+                    close: () => setDirectWorkflow((current) => current === directWorkflow ? null : current),
+                  },
                   draftNotice: workflowDraftNotice(directNodeKey),
                   writeBlocked: workflowWriteBlocked(directNodeKey),
                 }}

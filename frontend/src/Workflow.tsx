@@ -1954,15 +1954,13 @@ export function Workflow({
                           className="secondary"
                           disabled={navigationLocked}
                           onClick={() => {
-                            if (executingAction) {
-                              reads.current += 1;
-                              backgroundRead.current = null;
-                              setAction(null);
-                              setReview(null);
-                            } else setReview(null);
+                            if (executingAction) closeEditor();
+                            else setReview(null);
                           }}
                         >
-                          {executingAction ? "返回，处理其他操作" : "返回修改"}
+                          {executingAction
+                            ? directDialog ? "返回事项安排" : "返回，处理其他操作"
+                            : "返回修改"}
                         </button>
                         <button
                           type="button"

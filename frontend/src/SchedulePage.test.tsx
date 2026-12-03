@@ -302,6 +302,46 @@ it("从甘特图使用键盘打开对应并行节点的表单，关闭后恢复�
   localStorage.clear();
 });
 
+it("从排期节点提交后可直接返回事项安排，迟到的成功结果不会关闭新开的流程弹窗", async () => {
+  const read = data();
+  const dates = { start: currentWeekDay(0), end: currentWeekDay(2) };
+  read.targets = [
+    { ...read.targets[0], dates, nodeStatus: "doing" },
+    { ...read.targets[0], id: "test", title: "任务二", dates, nodeStatus: "doing", nodeName: "联调",
+      identity: { ...identity, item: "second", node: "test" } },
+  ];
+  vi.mocked(loadScheduleSession).mockResolvedValue(read);
+  const action: WorkflowAction = { id: "node:confirm:n", kind: "node", label: "完成开发", fields: [] };
+  vi.mocked(getWorkflowActions).mockResolvedValue({ version: "v1", actions: [
+    action,
+    { id: "node:confirm:test", kind: "node", label: "完成联调", fields: [] },
+  ] });
+  let finish!: (result: WorkflowResult) => void;
+  const submit = vi.fn(() => new Promise<WorkflowResult>((resolve) => { finish = resolve; }));
+  render(<SchedulePage onGuardChange={vi.fn()} requestReload={(reload) => reload()}
+    workflow={{ context: "test", busy: false, submit }} />);
+  const calendar = within(screen.getByRole("region", { name: "排期甘特图" }));
+  const trigger = await calendar.findByText("开发", { selector: "button.schedule-current-node" });
+  fireEvent.click(trigger);
+  const dialog = within(screen.getByRole("dialog", { name: "开发 流程操作" }));
+  fireEvent.click(await dialog.findByRole("button", { name: "提交" }));
+  const review = within(await dialog.findByRole("region", { name: "提交前二次确认" }));
+  fireEvent.click(review.getByRole("button", { name: /我已核对/ }));
+  fireEvent.click(review.getByRole("button", { name: "确认完成节点" }));
+  expect(submit).toHaveBeenCalledOnce();
+
+  fireEvent.click(review.getByRole("button", { name: "返回事项安排" }));
+  expect(screen.queryByRole("dialog", { name: "开发 流程操作" })).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+
+  fireEvent.click(calendar.getByText("联调", { selector: "button.schedule-current-node" }));
+  const nextDialog = within(screen.getByRole("dialog", { name: "联调 流程操作" }));
+  await nextDialog.findByRole("button", { name: "提交" });
+  await act(async () => finish({ outcome: "verified", verified: true, message: "已完成", request_id: "r", action_id: action.id, resynced: true }));
+  expect(screen.getByRole("dialog", { name: "联调 流程操作" })).toBeTruthy();
+  expect(submit).toHaveBeenCalledOnce();
+});
+
 it("并行摘要可打开其他节点，读取失败可重试，多动作等待用户选择", async () => {
   const read = data();
   const dates = { start: currentWeekDay(0), end: currentWeekDay(2) };
