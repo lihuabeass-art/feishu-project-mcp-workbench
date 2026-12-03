@@ -146,8 +146,9 @@ export function CompactWorkspace({
   const hoverTimer = useRef<number | undefined>(undefined);
   const showDetail = !!detail;
   const cancelHover = () => window.clearTimeout(hoverTimer.current);
-  const extraCount = [filters.flowKind, filters.nodeName, filters.stateName].filter((values) => values.length > 0).length;
-  const filterCount = workFilterCount({ ...filters, type: [] });
+  const extraCount = [filters.flowKind, filters.nodeName].filter((values) => values.length > 0).length +
+    Number(facets.state.applicable && filters.stateName.length > 0);
+  const filterCount = workFilterCount({ ...filters, type: [] }, facets.state.applicable);
   // Represent the whole current type scope in navigation.
   const selectedType = filters.type.length > 1 ? "\u0000saved-type-combination" : filters.type[0] || "";
   const navigationTypeOptions = filters.type.length > 1 ? [{
@@ -184,7 +185,8 @@ export function CompactWorkspace({
       { key: "flowKind", label: "流程类型", options: flowKinds },
       { key: "nodeName", label: "节点", options: facets.node.options },
       { key: "stateName", label: "当前状态", options: facets.state.options },
-    ] as const).flatMap(({ key, label, options }) => filters[key].map((value) => ({
+    ] as const).filter(({ key }) => key !== "stateName" || facets.state.applicable)
+      .flatMap(({ key, label, options }) => filters[key].map((value) => ({
       id: `${key}:${value}`, label: `${label}：${selectOptionLabel(options.find((option) => option.value === value)) || value}`,
       hint: key === "nodeName" ? nodeFilterHint : undefined,
       remove: () => {

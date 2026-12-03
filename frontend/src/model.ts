@@ -23,6 +23,10 @@ export function workItemStatusName(item: CachedItem): string | null {
   return item.flow.start_state_key_name?.trim() || status || null;
 }
 
+// 进行中的节点流可以带事项级状态摘要，节点才是它的流程筛选值。
+const workflowStatusName = (item: CachedItem) =>
+  item.flow.kind === "node" && item.is_completed !== true ? null : workItemStatusName(item);
+
 export function detailTerminalStatus(detail: ItemDetail | undefined, item: CachedItem): string | null {
   const isAborted = detail?.data.work_item_attribute.is_aborted;
   const abortReason = detail?.data.work_item_attribute.abort_reason;
@@ -231,7 +235,7 @@ export function filterItems(
         ? !item.related_projects?.length
         : item.related_projects?.some((p) => relatedProjectKey(item.id.project_key, p) === selectedProject))) &&
       matchesFilter(item.flow.kind, flowKind) &&
-      matchesFilter(workItemStatusName(item), stateName) &&
+      matchesFilter(workflowStatusName(item), stateName) &&
       (!text ||
         [item.name, item.id.work_item_id, item.project_name, workItemStatusName(item), ...(item.related_projects || []).map((p) => p.name)].some((v) =>
           v?.toLocaleLowerCase().includes(text),
@@ -288,7 +292,7 @@ export function workflowFacets(
     ),
     state: valueFacet(
       filterItems(items, query, type, project, flowKind, nodeName, "", relatedProject),
-      (item) => [workItemStatusName(item)],
+      (item) => [workflowStatusName(item)],
       stateName,
     ),
   };

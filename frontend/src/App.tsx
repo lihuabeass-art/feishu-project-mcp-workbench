@@ -1775,15 +1775,15 @@ function Workspace() {
         ))
       : typePreference(preferences, key).enabled,
   );
-  const hasFilters = workFilterCount({ ...filters, type: [] }) > 0;
+  const catalog = data?.workspace_catalog || [];
+  const facets = workFilterOptions(items, catalog, filters);
+  const hasFilters = workFilterCount({ ...filters, type: [] }, facets.state.applicable) > 0;
   const sidebarReorder = useTypeReorder({
     keys: types,
     order: knownTypes,
     enabled: desktop && !workspaceActionBlocked("order", activity) && !loading,
     onReorder: (next) => void updateTypeOrder(next),
   });
-  const catalog = data?.workspace_catalog || [];
-  const facets = workFilterOptions(items, catalog, filters);
   const source = sourceId === "*" && data?.capabilities?.source_queries ? {id:"*",kind:"all_sources",enabled:true,executable:data.sources.some(s=>s.executable),reason:null,action:null,todo_scope:null} : data?.sources.find((s) => s.id === sourceId);
   const changeType = (nextType: string) => {
     if (view !== "work") {

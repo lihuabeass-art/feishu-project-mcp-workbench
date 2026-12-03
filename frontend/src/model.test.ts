@@ -163,7 +163,7 @@ describe("节点和状态的动态筛选候选", () => {
       flow: { ...rows[0].flow, kind: "node" as const, node_name: "测试" } };
     const data = [...rows, other];
     expect(filterItems(data, "", ["story", "issue"], ["space-a", "space-b"], ["both", "node"],
-      ["后端代码合入", "测试"], ["处理中", "已解决"])).toEqual([rows[0], rows[1], other]);
+      ["后端代码合入", "测试"], ["处理中", "已解决"])).toEqual([rows[0], rows[1]]);
     expect(filterItems(data, "", [], [], [], [], [])).toEqual(data);
     expect(filterItems(data, "任务", [], [], [], ["后端方案设计", "测试"], ["处理中"]))
       .toEqual([rows[2]]);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { missingProject, relatedProjectKey } from "./model";
-import { changeWorkFilter, emptyWorkFilters, workFilterOptions, type WorkFilters } from "./workFilters";
+import { changeWorkFilter, emptyWorkFilters, filterWorkItems, workFilterOptions, type WorkFilters } from "./workFilters";
 import type { CachedItem, FlowKind } from "./types";
 
 function item(id: string, space: string, kind: FlowKind, project: string | null, node: string | null, state: string | null): CachedItem {
@@ -64,6 +64,33 @@ describe("统一工作筛选候选", () => {
     const result = workFilterOptions([rows[0]], [], { ...emptyWorkFilters, flowKind: ["state"] });
     expect(result.flowKinds).toEqual([{ value: "node", label: "节点流" }, { value: "state", label: "状态流" }]);
     expect(values(workFilterOptions([rows[0]], [], emptyWorkFilters).flowKinds)).toEqual(["node"]);
+  });
+
+  it("纯节点范围暂停已选状态，节点候选保留完整计数，终态状态仍可搜索", () => {
+    const node = { ...rows[0], status_name: "产品研发", current_node_names: ["研发", "评审"] };
+    const done = { ...rows[3], is_completed: true, status_name: "需求上线" };
+    const data = [node, done, rows[2]];
+    const filters = { ...emptyWorkFilters, type: ["story"], nodeName: ["研发"], stateName: ["未匹配状态"] };
+    const result = workFilterOptions(data, [], filters);
+    expect(result.state).toEqual({ applicable: false, visible: false, options: [] });
+    expect(result.node.options).toContainEqual({ value: "评审", label: "评审", count: 1 });
+    expect(filterWorkItems(data, filters)).toEqual([node]);
+    expect(filterWorkItems(data, { ...filters, nodeName: [], query: "需求上线" })).toEqual([done]);
+    expect(filterWorkItems(data, { ...filters, nodeName: [], query: "产品研发" })).toEqual([node]);
+    expect(filters.stateName).toEqual(["未匹配状态"]);
+  });
+
+  it("混合范围保留真实状态和零结果条件，节点流的状态摘要不参与候选与匹配", () => {
+    const node = { ...rows[0], status_name: "待处理" };
+    const data = [node, rows[1], rows[2]];
+    const filters = { ...emptyWorkFilters, stateName: ["待处理", "未匹配状态"] };
+    const result = workFilterOptions(data, [], filters);
+    expect(result.state.applicable).toBe(true);
+    expect(result.state.options).toContainEqual({ value: "待处理", label: "待处理", count: 1 });
+    expect(result.state.options).toContainEqual({ value: "未匹配状态", label: "未匹配状态", count: 0 });
+    expect(filterWorkItems(data, filters)).toEqual([rows[1]]);
+    expect(workFilterOptions(data, [], { ...filters, flowKind: ["node"] }).state.applicable).toBe(false);
+    expect(workFilterOptions(data, [], { ...filters, query: "工作1" }).state.applicable).toBe(true);
   });
 
   it("空工作与无匹配搜索不会产生未选候选，未提供项目仅在实际存在时出现", () => {

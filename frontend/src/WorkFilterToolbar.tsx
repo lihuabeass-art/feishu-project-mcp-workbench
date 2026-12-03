@@ -26,14 +26,15 @@ export function WorkFilterToolbar({ filters, options, onChange, resultCount, sch
   const [collapsed, setCollapsed] = useState(false);
   const measuredCollapsed = useRef(false);
   const [open, setOpen] = useState(false);
-  const count = workFilterCount({ ...filters, type: [] });
+  const count = workFilterCount({ ...filters, type: [] }, options.state.applicable);
   const fields = [
     { key: "space", label: "空间", shortLabel: "空间", empty: "全部空间", options: options.spaces, visible: options.spaces.length > 0, width: 104 },
     { key: "project", label: "所属项目", shortLabel: "项目", empty: "全部项目", options: options.projects, visible: options.projects.length > 0, width: 104 },
     { key: "flowKind", label: "流程类型", shortLabel: "流程", empty: "全部流程类型", options: options.flowKinds, visible: options.flowKinds.length > 0, width: 112 },
     { key: "nodeName", label: "节点", shortLabel: "节点", empty: "全部节点", options: options.node.options, visible: options.node.visible, width: 88 },
     { key: "stateName", label: "当前状态", shortLabel: "状态", empty: "全部状态", options: options.state.options, visible: options.state.visible, width: 88 },
-  ].filter((field) => field.visible || filters[field.key as FilterKey].length > 0);
+  ].filter((field) => (field.key !== "stateName" || options.state.applicable) &&
+    (field.visible || filters[field.key as FilterKey].length > 0));
   // 与固定的控件宽度共用预算，展开面板后仍能按列表宽度恢复整行入口。
   const inlineWidth = 32 + (schemeMenu ? 160 : 0) + 64 + fields.reduce((total, field) => total + field.width + 8, 0);
 

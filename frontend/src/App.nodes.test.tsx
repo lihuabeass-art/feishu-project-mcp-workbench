@@ -132,6 +132,58 @@ it.each(["full", "compact"])("%s 模式恢复旧组合筛选方案且保留原�
   expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "save_filter_schemes")).toBe(false);
 });
 
+it.each(["full", "compact"])("%s 模式切换到纯节点类型时暂停方案的状态条件，切回状态流时恢复", async (mode) => {
+  const data = snapshot();
+  data.capabilities!.filter_schemes = true;
+  data.items[0].status_name = "产品研发";
+  data.items[1].status_name = "验证中";
+  const story = data.items[0];
+  const defect: CachedItem = { ...story, id: { ...story.id, work_item_type_key: "issue", work_item_id: "issue-1" },
+    name: "跟踪缺陷", current_node_names: [], personal_flows: {}, source_ids: ["todo"],
+    flow: { ...story.flow, kind: "state", node_name: null, start_state_key_name: "产品研发" } };
+  data.items.push(defect, { ...defect, id: { ...defect.id, work_item_id: "issue-2" },
+    name: "待关闭缺陷", flow: { ...defect.flow, start_state_key_name: "待关闭" } });
+  data.total = data.items.length;
+  vi.mocked(loadSnapshot).mockResolvedValue(data);
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "load_filter_schemes") return { account: "user-a", document: {
+      schemaVersion: 1, defaultId: "release", schemes: [{ id: "release", name: "发版方案", includeQuery: false,
+        filters: { ...emptyWorkFilters, stateName: ["产品研发"] } }],
+    } };
+  });
+
+  const user = userEvent.setup(); renderMyWork();
+  await screen.findByText("跟踪缺陷");
+  await waitFor(() => expect(screen.getByRole("button", { name: "筛选方案" }).textContent).toContain("发版方案"));
+  const nodeLabel = await nodeFilters(user, mode);
+  const statusLabel = mode === "compact" ? "清单当前状态" : "当前状态";
+  const types = screen.getByRole(mode === "compact" ? "tablist" : "group", {
+    name: mode === "compact" ? "事项类型" : "工作类型",
+  });
+  const typeRole = mode === "compact" ? "tab" : "button";
+  const list = within(screen.getByRole("region", { name: "工作清单" }));
+  expect(screen.getByRole("combobox", { name: statusLabel })).toBeTruthy();
+
+  await user.click(within(types).getByRole(typeRole, { name: /^需求/ }));
+  expect(screen.queryByRole("combobox", { name: statusLabel })).toBeNull();
+  expect(screen.queryByRole("group", { name: "当前筛选条件" })).toBeNull();
+  expect(list.getByText("共同需求")).toBeTruthy();
+  expect(list.getByText("评审需求")).toBeTruthy();
+  if (mode === "compact") expect(screen.getByRole("button", { name: "清单筛选" }).textContent).toBe("筛选");
+  await choose(user, nodeLabel, `${back}（2）`);
+  expect(list.getByText("另一空间同号需求")).toBeTruthy();
+  expect(list.queryByText("评审需求")).toBeNull();
+  expect(screen.queryByRole("button", { name: /当前状态：产品研发/ })).toBeNull();
+  await choose(user, nodeLabel, "全部节点");
+
+  await user.click(within(types).getByRole(typeRole, { name: /^缺陷/ }));
+  expect(screen.getByRole("combobox", { name: statusLabel })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /当前状态：产品研发/ })).toBeTruthy();
+  expect(list.getByText("跟踪缺陷")).toBeTruthy();
+  expect(list.queryByText("待关闭缺陷")).toBeNull();
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "save_filter_schemes")).toBe(false);
+});
+
 it.each(["full", "compact"])("%s 模式选择真实含斜线节点时只匹配该节点", async (mode) => {
   const data = snapshot();
   data.items[2] = { ...data.items[2], name: "独立斜线节点需求", current_node_names: [combined],

@@ -27,12 +27,19 @@ export function keepFilterSelection(options: SelectOption[], values: string[], l
 
 export type WorkLocationOptions = { spaces: SelectOption[]; projects: SelectOption[] };
 
+function statusFilterApplies(items: CachedItem[], { type, space, project, flowKind }: WorkFilters) {
+  // 按上层范围判断，搜索和已选节点／状态不会使适用的条件暂时消失。
+  const scope = filterItems(items, "", type, space, flowKind, [], [], project);
+  return !scope.some((item) => item.flow.kind === "node") ||
+    scope.some((item) => item.flow.kind === "state" || item.flow.kind === "both");
+}
+
 // 两种布局共用工作范围与已选条件；目录不增加没有工作事项的空间或项目。
 export function workLocationOptions(items: CachedItem[], catalog: SpaceCatalog[], filters: WorkFilters): WorkLocationOptions {
   const names = new Map(catalog.map((space) =>
     [space.project_key, space.name || space.simple_name || space.project_key]));
-  const spaceItems = filterWorkItems(items, { ...filters, space: [] });
-  const projectItems = filterWorkItems(items, { ...filters, project: [] });
+  const spaceItems = matchWorkFilters(items, { ...filters, space: [] });
+  const projectItems = matchWorkFilters(items, { ...filters, project: [] });
   const spaces = [...new Map(spaceItems.filter((item) => item.id.project_key).map((item) =>
     [item.id.project_key!, names.get(item.id.project_key!) || item.project_name || item.id.project_key!])).entries()]
     .sort((a, b) => a[1].localeCompare(b[1], "zh-CN") || a[0].localeCompare(b[0]))
@@ -46,15 +53,19 @@ export function workLocationOptions(items: CachedItem[], catalog: SpaceCatalog[]
 
 // 每个候选应用其他条件，排除自身选择，避免多选后无法继续选择同类值。
 export function workFilterOptions(items: CachedItem[], catalog: SpaceCatalog[], filters: WorkFilters) {
-  const flowItems = filterWorkItems(items, { ...filters, flowKind: [] });
+  const stateApplicable = statusFilterApplies(items, filters);
+  const active = stateApplicable ? filters : { ...filters, stateName: [] };
+  const flowItems = matchWorkFilters(items, { ...active, flowKind: [] });
   const kinds = new Set(flowItems.map((item) => item.flow.kind));
+  const { node, state } = workflowFacets(items, active.query, active.type, active.space,
+    active.flowKind, active.nodeName, active.stateName, active.project);
   return {
-    ...workLocationOptions(items, catalog, filters),
+    ...workLocationOptions(items, catalog, active),
     flowKinds: keepFilterSelection(Object.entries(flowLabel)
       .filter(([value]) => kinds.has(value as CachedItem["flow"]["kind"]))
-      .map(([value, label]) => ({ value, label })), filters.flowKind, flowLabel),
-    ...workflowFacets(items, filters.query, filters.type, filters.space, filters.flowKind,
-      filters.nodeName, filters.stateName, filters.project),
+      .map(([value, label]) => ({ value, label })), active.flowKind, flowLabel),
+    node,
+    state: stateApplicable ? { ...state, applicable: true } : { options: [], visible: false, applicable: false },
   };
 }
 
@@ -73,12 +84,20 @@ export function changeWorkFilter(filters: WorkFilters, key: "space" | "project" 
     project: values, projectLabel: selectionLabels(options, values) };
 }
 
-export function filterWorkItems(items: CachedItem[], filters: WorkFilters) {
+function matchWorkFilters(items: CachedItem[], filters: WorkFilters) {
   return filterItems(items, filters.query, filters.type,
     filters.space, filters.flowKind, filters.nodeName, filters.stateName, filters.project);
 }
 
-export function workFilterCount(filters: WorkFilters) {
+export function filterWorkItems(items: CachedItem[], filters: WorkFilters) {
+  const active = filters.stateName.length && !statusFilterApplies(items, filters)
+    ? { ...filters, stateName: [] }
+    : filters;
+  return matchWorkFilters(items, active);
+}
+
+export function workFilterCount(filters: WorkFilters, stateApplicable = true) {
   return Number(!!filters.query.trim()) + [filters.space, filters.project,
-    filters.type, filters.flowKind, filters.nodeName, filters.stateName].filter((values) => values.length > 0).length;
+    filters.type, filters.flowKind, filters.nodeName].filter((values) => values.length > 0).length +
+    Number(stateApplicable && filters.stateName.length > 0);
 }
