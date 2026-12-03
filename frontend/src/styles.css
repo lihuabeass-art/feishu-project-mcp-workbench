@@ -1567,6 +1567,25 @@ input {
   color: var(--green);
   font-weight: 600;
 }
+.tab::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  inset-inline: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--green);
+  pointer-events: none;
+  transform: scaleX(0);
+}
+.tab.active::after {
+  transform: scaleX(1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tab.active::after {
+    transition: transform 160ms ease-out;
+  }
+}
 .tab.active span {
   background: var(--surface-tint);
   color: var(--green);
