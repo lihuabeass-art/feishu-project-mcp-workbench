@@ -27,7 +27,7 @@ struct Spec {
 impl Mode {
     fn spec(self) -> Spec {
         match self {
-            Mode::Full => Spec { width: 1240.0, height: 800.0, min_width: 760.0, min_height: 580.0 },
+            Mode::Full => Spec { width: 1360.0, height: 800.0, min_width: 760.0, min_height: 580.0 },
             Mode::Compact => Spec { width: 360.0, height: 640.0, min_width: 300.0, min_height: 400.0 },
         }
     }
