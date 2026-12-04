@@ -1493,6 +1493,45 @@ it("点击待排卡片立即高亮并显示检查器，下一次绘制后平滑�
   }
 });
 
+it.each([true, false])("跨周定位待排期事项时按人员归组（已有同人排期：%s）", async (hasOwnerSchedule) => {
+  const read = { ...data(), peopleLoaded: true };
+  const pending = read.targets[0];
+  const dates = { start: currentWeekDay(7), end: currentWeekDay(8) };
+  read.people = [{ id: "me", name: "Alice" }, { id: "peer", name: "Bob" }];
+  read.targets.push({
+    ...pending, id: "peer-scheduled", title: "Bob 的已排期事项", dates, mine: false,
+    ownerId: "peer", ownerIds: ["peer"], identity: { ...identity, item: "peer-scheduled", owner: "peer" },
+  });
+  if (hasOwnerSchedule) {
+    read.targets.push({
+      ...pending, id: "owner-scheduled", title: "Alice 的已排期事项", dates,
+      identity: { ...identity, item: "owner-scheduled" },
+    });
+  }
+  vi.mocked(loadScheduleSession).mockResolvedValue(read);
+  await setup();
+  fireEvent.click(screen.getByRole("button", { name: "人员排期" }));
+  fireEvent.click(screen.getByRole("button", { name: "下一周" }));
+
+  const calendar = document.querySelector<HTMLElement>(".schedule-calendar")!;
+  expect(within(calendar).queryByText(pending.title)).toBeNull();
+  if (hasOwnerSchedule) {
+    fireEvent.click(within(calendar).getByRole("button", { name: "收起Alice的日历安排，共1项" }));
+  }
+  const pool = within(document.querySelector<HTMLElement>(".schedule-pending")!);
+  fireEvent.click(pool.getByRole("button", { name: new RegExp(`^${pending.title}`) }));
+
+  const labels = calendar.querySelectorAll(".schedule-group-name, .schedule-row-label strong");
+  expect(Array.from(labels, (label) => label.textContent)).toEqual([
+    "Alice", ...(hasOwnerSchedule ? ["Alice 的已排期事项"] : []), pending.title, "Bob", "Bob 的已排期事项",
+  ]);
+  expect(within(calendar).getByRole("button", { name: `收起Alice的日历安排，共${hasOwnerSchedule ? 2 : 1}项` })).toBeTruthy();
+  const locatedRow = calendar.querySelector(".schedule-row.selected");
+  expect(locatedRow?.hasAttribute("hidden")).toBe(false);
+  expect(locatedRow?.querySelector(".schedule-row-label strong")?.textContent).toBe(pending.title);
+  expect(locatedRow?.querySelector(".schedule-bar")).toBeNull();
+});
+
 it("我的排期定位到同一事项的已有行，也能定位没有排期条的事项", async () => {
   const read = data();
   read.targets.push(

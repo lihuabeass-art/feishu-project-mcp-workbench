@@ -1269,13 +1269,15 @@ export function SchedulePage({
   const scopeSourceErrors = read?.sources.filter((source) => source.error) || [];
   const scopeErrors = read?.itemErrors || [];
 
-  const personRows = (items: Entry[]): { entry: Entry; owner: string }[] =>
-    items
-      .flatMap((entry) =>
-        (entry.record.ownerIds.length ? entry.record.ownerIds : [""])
-          .filter((id) => person.length === 0 || person.includes(id))
-          .map((owner) => ({ entry, owner, name: personFor(entry, owner)?.name || owner, group: groupKey(entry, owner) })),
-      )
+  const personRows = (items: Entry[]) =>
+    items.flatMap((entry) =>
+      (entry.record.ownerIds.length ? entry.record.ownerIds : [""])
+        .filter((id) => person.length === 0 || person.includes(id))
+        .map((owner) => ({ entry, owner })),
+    );
+  const sortPersonRows = (rows: { entry: Entry; owner: string }[]) =>
+    rows
+      .map(({ entry, owner }) => ({ entry, owner, name: personFor(entry, owner)?.name || owner, group: groupKey(entry, owner) }))
       .sort((a, b) => a.name.localeCompare(b.name) || a.group.localeCompare(b.group));
 
   const selectPersonRow = useCallback((entry: Entry, owner: string) => {
@@ -1362,8 +1364,10 @@ export function SchedulePage({
     rawScheduledRows.push({ entry: poolEntry, owner: activePoolSelection.owner });
   }
 
+  // 定位待排期事项时补出的行也要参与人员排序，确保同一分组连续。
+  const orderedScheduledRows = view === "people" ? sortPersonRows(rawScheduledRows) : rawScheduledRows;
   const groupedRowMap = new Map<string, { key: string; owner: string; entries: Entry[] }>();
-  for (const { entry, owner } of rawScheduledRows) {
+  for (const { entry, owner } of orderedScheduledRows) {
     const key =
       view === "people"
         ? personItemKey(entry, owner)
@@ -1500,7 +1504,7 @@ export function SchedulePage({
   );
   const pendingRows =
     view === "people"
-      ? personRows(pending)
+      ? sortPersonRows(personRows(pending))
       : pending.map((entry) => ({ entry, owner: entry.record.ownerId || "" }));
 
   // 已排期是稳定清单；日历导航只改变视窗，不改变成员或计数。
@@ -1510,7 +1514,7 @@ export function SchedulePage({
   );
   const outsideRows =
     view === "people"
-      ? personRows(outside)
+      ? sortPersonRows(personRows(outside))
       : outside.map((entry) => ({ entry, owner: entry.record.ownerId || "" }));
 
   const selectedEntry = calendarEntries.find((entry) => entry.id === selected)
@@ -1526,7 +1530,7 @@ export function SchedulePage({
     }
   }, [selectedEntry, selectedItem, read?.connection, itemPatches]);
   const selectedScopeLabel = selectedEntry ? targetScopeLabel(selectedEntry) : "";
-  const selectedPeopleRows = view === "people" && selectedEntry ? personRows([selectedEntry]) : [];
+  const selectedPeopleRows = view === "people" && selectedEntry ? sortPersonRows(personRows([selectedEntry])) : [];
   const activePerson = selectedPeopleRows.find(({ owner }) => owner === selectedPerson)?.owner
     ?? selectedPeopleRows[0]?.owner;
   const highlightTarget = (id: string, owner?: string) => {
