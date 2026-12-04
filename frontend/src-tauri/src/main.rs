@@ -464,16 +464,19 @@ struct ItemDetailView {
     #[serde(flatten)]
     detail: fstodo_backend::detail::ItemDetail,
     item_url: Option<String>,
+    linked_stories: Vec<workflow::LinkedStory>,
 }
 
 fn detail_view(session: &Session, detail: fstodo_backend::detail::ItemDetail) -> ItemDetailView {
     let item_url = workflow::item_url(&session.config.endpoint, &detail.id, &detail.data);
-    ItemDetailView { detail, item_url }
+    let linked_stories = workflow::linked_stories(&session.config.endpoint, &detail.id, &detail.data);
+    ItemDetailView { detail, item_url, linked_stories }
 }
 
 fn refreshed_detail_view(session: &Session, detail: fstodo_backend::detail::ItemDetail) -> ItemDetailView {
     let item_url = workflow::resolve_item_url(session, &detail.id, &detail.data);
-    ItemDetailView { detail, item_url }
+    let linked_stories = workflow::linked_stories(&session.config.endpoint, &detail.id, &detail.data);
+    ItemDetailView { detail, item_url, linked_stories }
 }
 
 #[tauri::command]

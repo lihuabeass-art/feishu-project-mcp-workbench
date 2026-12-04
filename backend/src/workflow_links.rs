@@ -1,11 +1,74 @@
 //! 飞书官方 url-links.md 的 workitem_detail 路径；不把文档链接当作事项页面。
 //! https://github.com/larksuite/meegle-cli/blob/main/skills/meegle/references/url-links.md
 
+use std::collections::HashSet;
+
 use reqwest::Url;
-use serde_json::Value;
+use serde::Serialize;
+use serde_json::{json, Value};
 
 use crate::model::domain::WorkItemId;
 use crate::api::Session;
+
+const LINKED_STORY_FIELD: &str = "_field_linked_story";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinkedStory {
+    pub id: String,
+    pub name: String,
+    pub url: Option<String>,
+}
+
+pub fn linked_stories(endpoint: &str, id: &WorkItemId, detail: &Value) -> Vec<LinkedStory> {
+    let Some(fields) = detail["work_item_fields"].as_array() else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    let mut stories = Vec::new();
+    for field in fields.iter().filter(|field| field["key"].as_str() == Some(LINKED_STORY_FIELD)) {
+        let Some(value) = field.get("value") else {
+            continue;
+        };
+        let entries: Vec<&Value> = match value {
+            Value::Array(items) => items.iter().collect(),
+            Value::Object(_) => vec![value],
+            _ => continue,
+        };
+        for entry in entries {
+            let Some(story_id) = crate::detail::text(&entry["id"]) else {
+                continue;
+            };
+            if !seen.insert(story_id.clone()) {
+                continue;
+            }
+            let name = crate::detail::text(&entry["name"])
+                .or_else(|| crate::detail::text(&entry["title"]))
+                .or_else(|| crate::detail::text(&entry["label"]))
+                .unwrap_or_else(|| story_id.clone());
+            let same_space = crate::detail::text(&entry["project_key"])
+                .is_none_or(|project| id.project_key.as_deref() == Some(project.as_str()));
+            let url = if same_space {
+                let story_target = WorkItemId {
+                    project_key: id.project_key.clone(),
+                    work_item_type_key: Some("story".into()),
+                    work_item_id: story_id.clone(),
+                };
+                let story_detail = json!({
+                    "work_item_attribute": {
+                        "owned_project": detail["work_item_attribute"]["owned_project"],
+                        "work_item_type": { "key": "story" },
+                        "work_item_id": story_id,
+                    }
+                });
+                item_url(endpoint, &story_target, &story_detail)
+            } else {
+                None
+            };
+            stories.push(LinkedStory { id: story_id, name, url });
+        }
+    }
+    stories
+}
 
 // 类型列表属于指定空间；只接受唯一、精确匹配的类型路由。
 fn from_types(endpoint: &str, id: &WorkItemId, detail: &Value, types: &Value) -> Option<String> {
@@ -349,5 +412,80 @@ mod tests {
             &detail
         )
         .is_none());
+    }
+
+    #[test]
+    fn linked_stories_extracts_single_and_multiple_stories_with_canonical_urls() {
+        let endpoint = "https://project.feishu.cn/mcp_server/v1";
+        let issue_id = WorkItemId {
+            project_key: Some("p".into()),
+            work_item_type_key: Some("issue".into()),
+            work_item_id: "900".into(),
+        };
+        let issue_detail = json!({
+            "work_item_attribute": {
+                "owned_project": { "key": "p", "simple_name": "sample" },
+                "work_item_type": { "key": "issue" },
+                "work_item_id": 900
+            },
+            "work_item_fields": [
+                {
+                    "key": "_field_linked_story",
+                    "name": "所属需求",
+                    "value": { "id": 1234, "name": "V0.59bug修复" }
+                }
+            ]
+        });
+        assert_eq!(
+            linked_stories(endpoint, &issue_id, &issue_detail),
+            vec![LinkedStory {
+                id: "1234".into(),
+                name: "V0.59bug修复".into(),
+                url: Some("https://project.feishu.cn/sample/story/detail/1234".into()),
+            }]
+        );
+
+        let multi = json!({
+            "work_item_attribute": {
+                "owned_project": { "key": "p", "simple_name": "sample" },
+                "work_item_type": { "key": "issue" },
+                "work_item_id": 900
+            },
+            "work_item_fields": [
+                {
+                    "key": "_field_linked_story",
+                    "value": [
+                        { "id": "1234", "name": "需求A" },
+                        { "id": 1234, "name": "重复忽略" },
+                        { "id": 5678, "name": "跨空间需求", "project_key": "other" }
+                    ]
+                }
+            ]
+        });
+        assert_eq!(
+            linked_stories(endpoint, &issue_id, &multi),
+            vec![
+                LinkedStory {
+                    id: "1234".into(),
+                    name: "需求A".into(),
+                    url: Some("https://project.feishu.cn/sample/story/detail/1234".into()),
+                },
+                LinkedStory {
+                    id: "5678".into(),
+                    name: "跨空间需求".into(),
+                    url: None,
+                },
+            ]
+        );
+
+        // 非官方端点仍保留需求名称，但不生成网页链接。
+        assert_eq!(
+            linked_stories("https://example.test/mcp", &issue_id, &issue_detail),
+            vec![LinkedStory {
+                id: "1234".into(),
+                name: "V0.59bug修复".into(),
+                url: None,
+            }]
+        );
     }
 }

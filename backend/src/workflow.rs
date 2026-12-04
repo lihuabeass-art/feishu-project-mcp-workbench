@@ -37,7 +37,7 @@ mod editing;
 mod links;
 #[path = "workflow_execution.rs"]
 mod execution;
-pub use links::{item_url, resolve_item_url};
+pub use links::{item_url, linked_stories, resolve_item_url, LinkedStory};
 #[path = "workflow_editor.rs"]
 pub mod editor;
 
