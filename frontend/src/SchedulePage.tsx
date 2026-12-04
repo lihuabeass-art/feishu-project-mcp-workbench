@@ -546,10 +546,12 @@ export function SchedulePage({
   const reviewScrollRef = useScrollIsolation(reviewBackdropRef);
 
   const currentToday = today();
+  const currentWeekStart = monday(currentToday);
+  const isCurrentWeek = monday(week) === currentWeekStart;
   const days = Array.from({ length: daySpan }, (_, index) => addDays(week, index));
   const windowStart = days[0];
   const windowEnd = days[days.length - 1];
-  const thisWeek = read?.recentRange?.start ?? monday(currentToday);
+  const thisWeek = read?.recentRange?.start ?? currentWeekStart;
   const viewingHistory = windowStart < thisWeek;
   const preloadsEnabled = preloadedSession?.calendarRefreshEnabled !== false;
   const [calendarKey, preloadCalendarKeys, calendarReady] = useMemo((): [string, string[], boolean] => {
@@ -1294,8 +1296,9 @@ export function SchedulePage({
     entry.dates.start <= windowEnd && entry.dates.end >= windowStart;
   const selectPoolRow = (entry: Entry, owner: string, locateWeek = false) => {
     selectPersonRow(entry, owner);
-    const targetWeek = validSchedule(entry.dates) && (locateWeek || !inWindow(entry))
-      ? monday(entry.dates.start) : week;
+    const targetWeek = validSchedule(entry.dates)
+      ? (locateWeek || !inWindow(entry) ? monday(entry.dates.start) : week)
+      : monday(today());
     if (targetWeek !== week) setWeek(targetWeek);
     setPoolSelection({ identity: JSON.stringify(entry.identity), owner, view, week: targetWeek });
     if (groupHidden("calendar", entry, owner)) {
@@ -1344,8 +1347,7 @@ export function SchedulePage({
     }
     return index;
   }, [displayEntries]);
-  const currentWeekStart = monday(currentToday);
-  const supplementPeopleItems = view === "people" && windowEnd >= currentWeekStart && windowStart <= addDays(currentWeekStart, 6);
+  const supplementPeopleItems = view === "people" && isCurrentWeek;
   const closedScheduleItems = new Set(displayEntries.filter(({ record }) => record.itemClosed === true ||
     (record.itemClosed === undefined && record.cacheKind === "associated_item" && normalizeNodeStatus(record.nodeStatus) === "finished"))
     .map((entry) => scheduleItemKey(entry.identity)));
@@ -1359,7 +1361,7 @@ export function SchedulePage({
     view === "people"
       ? personRows(peopleCalendarEntries)
       : scheduled.map((entry) => ({ entry, owner: entry.record.ownerId || "" }));
-  if (poolEntry && activePoolSelection && !validSchedule(poolEntry.dates) &&
+  if (isCurrentWeek && poolEntry && activePoolSelection && !validSchedule(poolEntry.dates) &&
     !rawScheduledRows.some(({ entry, owner }) => matchesPoolItem(entry, owner))) {
     rawScheduledRows.push({ entry: poolEntry, owner: activePoolSelection.owner });
   }

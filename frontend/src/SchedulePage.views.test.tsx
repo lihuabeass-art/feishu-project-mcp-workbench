@@ -66,7 +66,7 @@ it("周二到下周二显示完整 8 列，跨范围裁切正确，草稿与后�
   page.unmount();
 });
 
-it("包含今天的自定义人员视图保留待排需求行，只有真实日期才画排期条", async () => {
+it("自定义日期从过去周开始时不补待排需求，点击卡片后按本周周一重新定位", async () => {
   vi.setSystemTime(new Date(2026, 10, 26, 12));
   const data = read();
   const member = { ...data.targets[0], ownerId: "peer", ownerIds: ["peer"], mine: false };
@@ -80,16 +80,32 @@ it("包含今天的自定义人员视图保留待排需求行，只有真实日�
   vi.mocked(loadScheduleSession).mockResolvedValue(data);
   await mount();
   const dialog = editor();
-  dates("2026-11-20", "2026-11-26");
+  dates("2026-11-20", "2026-11-27");
   fireEvent.click(dialog.getByRole("button", { name: "应用" }));
   const calendar = screen.getByText("已排技术方案", { selector: ".schedule-row-label strong" }).closest(".schedule-calendar")!;
-  expect(within(document.querySelector(".schedule-pending") as HTMLElement).getByText("待排技术方案")).toBeTruthy();
+  const pool = within(document.querySelector(".schedule-pending") as HTMLElement);
+  expect(within(calendar as HTMLElement).queryByText("待排技术方案")).toBeNull();
+  expect(calendar.querySelectorAll(".schedule-bar")).toHaveLength(1);
+  fireEvent.click(pool.getByRole("button", { name: /^待排技术方案/ }));
+  expect(document.querySelector(".schedule-week-nav strong")?.textContent).toBe("2026-11-23 — 2026-11-30");
   const row = within(calendar as HTMLElement).getByText("待排技术方案").closest(".schedule-row")!;
+  expect(row.classList.contains("selected")).toBe(true);
   expect(row.querySelector(".schedule-bar")).toBeNull();
   expect(calendar.querySelectorAll(".schedule-bar")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "上一周" }));
   expect(within(calendar as HTMLElement).queryByText("待排技术方案")).toBeNull();
-  expect(within(document.querySelector(".schedule-pending") as HTMLElement).getByText("待排技术方案")).toBeTruthy();
+  expect(pool.getByText("待排技术方案")).toBeTruthy();
+});
+
+it("页面跨过周日午夜后，点击待排卡片按点击时的本周定位", async () => {
+  vi.setSystemTime(new Date("2026-11-29T23:59:00+08:00"));
+  await mount();
+  expect(document.querySelector(".schedule-week-nav strong")?.textContent).toBe("2026-11-23 — 2026-11-29");
+  const pool = within(document.querySelector<HTMLElement>(".schedule-pending")!);
+  vi.setSystemTime(new Date("2026-11-30T00:00:00+08:00"));
+  fireEvent.click(pool.getByRole("button", { name: /^任务一/ }));
+  expect(document.querySelector(".schedule-week-nav strong")?.textContent).toBe("2026-11-30 — 2026-12-06");
+  expect(document.querySelector(".schedule-row.selected .schedule-row-label strong")?.textContent).toBe("任务一");
 });
 
 it("保存固定日期与筛选，重进页面恢复，改名更新与删除仅影响当前视图", async () => {

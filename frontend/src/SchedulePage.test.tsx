@@ -1493,10 +1493,13 @@ it("点击待排卡片立即高亮并显示检查器，下一次绘制后平滑�
   }
 });
 
-it.each([true, false])("跨周定位待排期事项时按人员归组（已有同人排期：%s）", async (hasOwnerSchedule) => {
+it.each([
+  { navigate: "上一周", hasOwnerSchedule: true },
+  { navigate: "下一周", hasOwnerSchedule: false },
+])("从$navigate点击待排期事项回本周并按人员归组", async ({ navigate, hasOwnerSchedule }) => {
   const read = { ...data(), peopleLoaded: true };
   const pending = read.targets[0];
-  const dates = { start: currentWeekDay(7), end: currentWeekDay(8) };
+  const dates = { start: currentWeekDay(0), end: currentWeekDay(1) };
   read.people = [{ id: "me", name: "Alice" }, { id: "peer", name: "Bob" }];
   read.targets.push({
     ...pending, id: "peer-scheduled", title: "Bob 的已排期事项", dates, mine: false,
@@ -1511,16 +1514,16 @@ it.each([true, false])("跨周定位待排期事项时按人员归组（已有�
   vi.mocked(loadScheduleSession).mockResolvedValue(read);
   await setup();
   fireEvent.click(screen.getByRole("button", { name: "人员排期" }));
-  fireEvent.click(screen.getByRole("button", { name: "下一周" }));
-
   const calendar = document.querySelector<HTMLElement>(".schedule-calendar")!;
-  expect(within(calendar).queryByText(pending.title)).toBeNull();
   if (hasOwnerSchedule) {
-    fireEvent.click(within(calendar).getByRole("button", { name: "收起Alice的日历安排，共1项" }));
+    fireEvent.click(within(calendar).getByRole("button", { name: "收起Alice的日历安排，共2项" }));
   }
+  fireEvent.click(screen.getByRole("button", { name: navigate }));
+  expect(within(calendar).queryByText(pending.title)).toBeNull();
   const pool = within(document.querySelector<HTMLElement>(".schedule-pending")!);
   fireEvent.click(pool.getByRole("button", { name: new RegExp(`^${pending.title}`) }));
 
+  expect(document.querySelector(".schedule-week-nav strong")?.textContent).toBe(`${currentWeekDay(0)} — ${currentWeekDay(6)}`);
   const labels = calendar.querySelectorAll(".schedule-group-name, .schedule-row-label strong");
   expect(Array.from(labels, (label) => label.textContent)).toEqual([
     "Alice", ...(hasOwnerSchedule ? ["Alice 的已排期事项"] : []), pending.title, "Bob", "Bob 的已排期事项",
@@ -1554,6 +1557,11 @@ it("我的排期定位到同一事项的已有行，也能定位没有排期条�
   fireEvent.click(pool.getByRole("button", { name: /^其他周事项/ }));
   expect(selectedRow()?.querySelector(".schedule-row-label strong")?.textContent).toBe("其他周事项");
   expect(selectedRow()?.querySelector(".schedule-bar")).not.toBeNull();
+  fireEvent.click(pool.getByRole("tab", { name: /待排期/ }));
+  fireEvent.click(pool.getByRole("button", { name: /^任务一/ }));
+  expect(document.querySelector(".schedule-week-nav strong")?.textContent).toBe(`${currentWeekDay(0)} — ${currentWeekDay(6)}`);
+  expect(selectedRow()?.querySelector(".schedule-row-label strong")?.textContent).toBe("任务一");
+  expect(selectedRow()?.querySelector(".schedule-bar")?.textContent).toContain("测试");
 });
 
 it("人员分组在待排池和日历独立折叠，键盘展开并保留选择与草稿", async () => {
@@ -2093,10 +2101,12 @@ it("快速切周时隔离迟到的日历结果并保留草稿", async () => {
   expect(screen.getByText("正在读取历史排期…")).toBeTruthy();
   await waitFor(() => expect(finishFirst).toBeTypeOf("function"));
   fireEvent.click(screen.getByRole("button", { name: /任务一/ }));
+  expect(document.querySelector(".schedule-week-nav strong")?.textContent).toBe(`${currentWeekDay(0)} — ${currentWeekDay(6)}`);
   fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: currentWeekDay(0) } });
   fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: currentWeekDay(0) } });
   expect(screen.getByText("本地草稿")).toBeTruthy();
   await waitFor(() => expect(olderAttempts).toBe(1));
+  fireEvent.click(previous);
   fireEvent.click(previous);
   const retry = await screen.findByRole("button", { name: "重试历史排期" });
   await act(async () => { finishFirst({ people: [], targets: [], complete: true }); });
@@ -3687,7 +3697,7 @@ it("人员排期本周无需点击即列出负责人不明的事项，并按事�
   expect(calendar.queryByText("未分配事项乙")).toBeNull();
 });
 
-it.each([7, 14] as const)("人员 %s 天视图覆盖本周时补齐未上线事项，离开本周只显示真实排期", async (span) => {
+it.each([7, 14] as const)("人员 %s 天视图以本周为起点时补齐未上线事项，切到其他周只显示真实排期", async (span) => {
   const read = data();
   const base = read.targets[0];
   read.targets = [
@@ -3728,11 +3738,6 @@ it.each([7, 14] as const)("人员 %s 天视图覆盖本周时补齐未上线事�
   fireEvent.click(screen.getByRole("button", { name: "本周" }));
   expect(calendar.querySelectorAll(".schedule-row")).toHaveLength(3);
   fireEvent.click(screen.getByRole("button", { name: "上一周" }));
-  if (span === 14) {
-    expect(within(calendar).getByText("未来才排期")).toBeTruthy();
-    expect(calendar.querySelectorAll(".schedule-bar")).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "上一周" }));
-  }
   expect([...calendar.querySelectorAll(".schedule-row-label strong")].map((node) => node.textContent))
     .toEqual(["已过期未上线", "未进入清单的已上线需求"]);
   expect(calendar.querySelectorAll(".schedule-bar")).toHaveLength(2);
