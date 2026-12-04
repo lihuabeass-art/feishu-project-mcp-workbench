@@ -97,3 +97,83 @@ it("字段改名后重试且缓存不可用时仍保留当前说明", async () =
   expect(await screen.findByText("已显示的说明")).toBeTruthy();
   await waitFor(() => expect(screen.getByRole("button", { name: "重试" })).toBeTruthy());
 });
+
+it("缺陷详情展示所属需求并支持直接打开飞书需求链接，无链接时降级展示名称", async () => {
+  const issueDetail: ItemDetail = {
+    ...detail("issue", "2", "缺陷描述", "缺陷内容"),
+    item_url: "https://project.feishu.cn/sample/issue/detail/2",
+    linked_stories: [
+      { id: "123", name: "V0.59bug修复", url: "https://project.feishu.cn/sample/story/detail/123" },
+      { id: "456", name: "跨空间需求", url: null },
+    ],
+  };
+  vi.mocked(cachedItemDetail).mockResolvedValue(issueDetail);
+  vi.mocked(refreshItemDetail).mockResolvedValue(issueDetail);
+  render(<ScheduleDescription connection="c" project="p" type="issue" item="2" heading={<h3>示例缺陷</h3>} />);
+  const linked = await screen.findByLabelText("所属需求");
+  const link = within(linked).getByRole("link", { name: "V0.59bug修复" });
+  expect(link.getAttribute("href")).toBe("https://project.feishu.cn/sample/story/detail/123");
+  expect(within(linked).getByText("跨空间需求")).toBeTruthy();
+  expect(within(linked).queryByRole("link", { name: "跨空间需求" })).toBeNull();
+});
+
+it("远端刷新漏返回所属需求字段时保留缓存，显式清空后同步移除", async () => {
+  const cached: ItemDetail = {
+    ...detail("issue", "2", "缺陷描述", "缺陷内容"),
+    linked_stories: [{ id: "123", name: "V0.59bug修复", url: "https://project.feishu.cn/sample/story/detail/123" }],
+  };
+  cached.data.work_item_fields.push({ key: "_field_linked_story", name: "所属需求", value: { id: 123, name: "V0.59bug修复" } });
+  vi.mocked(cachedItemDetail).mockResolvedValue(cached);
+  const missingField = detail("issue", "2", "缺陷描述", "缺陷内容");
+  const cleared: ItemDetail = {
+    ...detail("issue", "2", "缺陷描述", "缺陷内容"),
+    linked_stories: [],
+  };
+  cleared.data.work_item_fields.push({ key: "_field_linked_story", name: "所属需求", value: null });
+  vi.mocked(refreshItemDetail).mockResolvedValueOnce(missingField).mockResolvedValueOnce(cleared);
+  render(<ScheduleDescription connection="c" project="p" type="issue" item="2" heading={<h3>示例缺陷</h3>} />);
+  expect(await screen.findByRole("link", { name: "V0.59bug修复" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "重试" }));
+  await waitFor(() => expect(screen.queryByLabelText("所属需求")).toBeNull());
+});
+
+it("未通过外层 key 重挂载切换事项或远端完整刷新清空链接时不残留旧事项链接", async () => {
+  const withUrl: ItemDetail = {
+    ...detail("issue", "2", "缺陷描述", "旧缺陷说明"),
+    item_url: "https://project.feishu.cn/sample/issue/detail/2",
+    linked_stories: [{ id: "123", name: "旧需求", url: "https://project.feishu.cn/sample/story/detail/123" }],
+  };
+  const noUrl: ItemDetail = {
+    ...detail("issue", "3", "缺陷描述", "新缺陷说明"),
+    item_url: null,
+    linked_stories: [],
+  };
+  vi.mocked(cachedItemDetail).mockImplementation(async (target) => target.work_item_id === "2" ? withUrl : null);
+  vi.mocked(refreshItemDetail).mockImplementation(async (target) => target.work_item_id === "2"
+    ? { ...withUrl, item_url: null }
+    : noUrl);
+  const onItemUrlChange = vi.fn();
+  let unblockRefresh!: (value: ItemDetail) => void;
+  vi.mocked(refreshItemDetail).mockImplementationOnce(() => new Promise((resolve) => { unblockRefresh = resolve; }));
+  const view = render(<ScheduleDescription connection="c" project="p" type="issue" item="2" heading={<h3>缺陷</h3>} onItemUrlChange={onItemUrlChange} />);
+  expect((await screen.findByRole("link", { name: /打开飞书事项/ })).getAttribute("href")).toBe("https://project.feishu.cn/sample/issue/detail/2");
+  expect(onItemUrlChange).toHaveBeenLastCalledWith("https://project.feishu.cn/sample/issue/detail/2");
+  // 完整远端刷新显式返回 item_url: null 时清除旧缓存链接
+  unblockRefresh({ ...withUrl, item_url: null });
+  await waitFor(() => expect(screen.queryByRole("link", { name: /打开飞书事项/ })).toBeNull());
+  expect(onItemUrlChange).toHaveBeenLastCalledWith(undefined);
+
+  // 不带 key 直接从有链接事项切换到无链接事项，立即清除旧详情与旧链接
+  vi.mocked(refreshItemDetail).mockImplementationOnce(async () => ({ ...withUrl, id: { ...withUrl.id, work_item_id: "2b" } }));
+  view.rerender(<ScheduleDescription connection="c" project="p" type="issue" item="2b" heading={<h3>缺陷2b</h3>} onItemUrlChange={onItemUrlChange} />);
+  expect((await screen.findByRole("link", { name: /打开飞书事项/ })).getAttribute("href")).toBe("https://project.feishu.cn/sample/issue/detail/2");
+  expect(screen.getByLabelText("所属需求")).toBeTruthy();
+
+  view.rerender(<ScheduleDescription connection="c" project="p" type="issue" item="3" heading={<h3>新缺陷</h3>} onItemUrlChange={onItemUrlChange} />);
+  expect(screen.queryByText("旧缺陷说明")).toBeNull();
+  expect(screen.queryByLabelText("所属需求")).toBeNull();
+  expect(screen.queryByRole("link", { name: /打开飞书事项/ })).toBeNull();
+  expect(await screen.findByText("新缺陷说明")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /打开飞书事项/ })).toBeNull();
+  expect(onItemUrlChange).toHaveBeenLastCalledWith(undefined);
+});

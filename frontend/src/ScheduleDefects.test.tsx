@@ -28,7 +28,9 @@ beforeEach(() => {
   vi.mocked(invoke).mockImplementation(async (command) => command === "load_schedule_defects"
     ? { defects: [mine, other], failed_projects: [] } : { targets: [], complete: true });
   vi.mocked(cachedItemDetail).mockResolvedValue(null);
-  vi.mocked(refreshItemDetail).mockResolvedValue({ id, fetched_at_ms: 1, pages: [], data: {
+  vi.mocked(refreshItemDetail).mockResolvedValue({ id, item_url: "https://project.feishu.cn/space/issue/detail/100",
+    linked_stories: [{ id: "88", name: "智能应用支持个人收藏与收藏筛选", url: "https://project.feishu.cn/space/story/detail/88" }],
+    fetched_at_ms: 1, pages: [], data: {
     work_item_attribute: {}, work_item_fields: [{ key: "description", name: "缺陷描述", value: "筛选后导出仍包含全部记录" }],
   } });
   vi.mocked(getWorkflowActions).mockResolvedValue({ version: "current", actions: [{ id: "state:fix", kind: "state", label: "解决缺陷", fields: [] }] });
@@ -48,6 +50,10 @@ it("自己的缺陷可打开说明和状态流程，人员排期按负责人展�
   fireEvent.click(mineButton);
   const inspector = within(screen.getByLabelText("缺陷详情"));
   await inspector.findByText("筛选后导出仍包含全部记录");
+  const head = screen.getByLabelText("缺陷详情").querySelector(".schedule-inspector-head")!;
+  expect((await within(head as HTMLElement).findByRole("link", { name: /打开飞书事项/ })).getAttribute("href")).toBe("https://project.feishu.cn/space/issue/detail/100");
+  const linked = inspector.getByLabelText("所属需求");
+  expect(within(linked).getByRole("link", { name: /智能应用支持个人收藏与收藏筛选/ }).getAttribute("href")).toBe("https://project.feishu.cn/space/story/detail/88");
   fireEvent.click(inspector.getByRole("button", { name: "查看可用流程动作" }));
   await inspector.findByRole("button", { name: "解决缺陷" });
   expect(getWorkflowActions).toHaveBeenCalledWith(id);
@@ -252,4 +258,32 @@ it("负责人分组与全部计数只来自已加载人员，排除跨空间同�
   fireEvent.click(screen.getByRole("option", { name: "同事" }));
   expect(screen.getByRole("tab", { name: "未解决缺陷 1" })).toBeTruthy();
   expect(priorities.getByRole("button", { name: "P1，0 条" })).toBeTruthy();
+});
+
+it("切换到无飞书链接的另一条缺陷时不残留上一条缺陷的顶栏链接", async () => {
+  const second = { ...mine, item: "101", title: "无外链缺陷" };
+  vi.mocked(invoke).mockImplementation(async (command) => command === "load_schedule_defects"
+    ? { defects: [mine, second], failed_projects: [] } : { targets: [], complete: true });
+  vi.mocked(refreshItemDetail).mockImplementation(async (target) => ({
+    id: target,
+    item_url: target.work_item_id === "100" ? "https://project.feishu.cn/space/issue/detail/100" : null,
+    linked_stories: target.work_item_id === "100"
+      ? [{ id: "88", name: "关联需求A", url: "https://project.feishu.cn/space/story/detail/88" }]
+      : [],
+    fetched_at_ms: 1,
+    pages: [],
+    data: { work_item_attribute: {}, work_item_fields: [{ key: "description", name: "缺陷描述", value: `说明-${target.work_item_id}` }] },
+  }));
+  render(<SchedulePage {...props} />);
+  fireEvent.click(await screen.findByRole("tab", { name: "未解决缺陷 2" }));
+  fireEvent.click(screen.getByRole("button", { name: /导出漏掉筛选条件/ }));
+  const firstHead = screen.getByLabelText("缺陷详情").querySelector(".schedule-inspector-head")!;
+  expect((await within(firstHead as HTMLElement).findByRole("link", { name: /打开飞书事项/ })).getAttribute("href"))
+    .toBe("https://project.feishu.cn/space/issue/detail/100");
+  fireEvent.click(screen.getByRole("button", { name: /无外链缺陷/ }));
+  const inspector = within(screen.getByLabelText("缺陷详情"));
+  await inspector.findByText("说明-101");
+  const secondHead = screen.getByLabelText("缺陷详情").querySelector(".schedule-inspector-head")!;
+  expect(within(secondHead as HTMLElement).queryByRole("link", { name: /打开飞书事项/ })).toBeNull();
+  expect(inspector.queryByLabelText("所属需求")).toBeNull();
 });

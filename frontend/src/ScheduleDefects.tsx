@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
-import { ChevronDown, GitBranch, X } from "lucide-react";
+import { ArrowUpRight, ChevronDown, GitBranch, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
+import { ExternalLink } from "./ExternalLink";
 import { ScheduleDescription } from "./ScheduleDescription";
 import { ScheduleAvatar } from "./ScheduleAvatar";
 import { SchedulePoolList } from "./ScheduleScrollbars";
@@ -207,16 +208,29 @@ export function ScheduleDefectInspector({ defect, connection, projectName, workf
   close: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const defectIdentity = JSON.stringify([connection, defect.project, defect.item]);
+  const [urlState, setUrlState] = useState<{ identity: string; url?: string }>({ identity: defectIdentity });
+  const itemUrl = urlState.identity === defectIdentity ? urlState.url : undefined;
   const panel = useId();
   const id = { project_key: defect.project, work_item_type_key: "issue", work_item_id: defect.item };
   return <aside className="schedule-inspector" aria-label="缺陷详情">
     <div className="schedule-inspector-head">
       <strong>缺陷详情</strong>
-      <button type="button" className="icon-button" aria-label="关闭缺陷详情" onClick={close}><X size={16} aria-hidden="true" /></button>
+      <div className="schedule-inspector-head-actions">
+        {itemUrl && (
+          <div className="workflow-manual-fill detail-item-link schedule-head-item-link">
+            <ExternalLink href={itemUrl} title="在浏览器打开飞书事项">
+              打开飞书事项 <ArrowUpRight size={12} aria-hidden="true" />
+            </ExternalLink>
+          </div>
+        )}
+        <button type="button" className="icon-button" aria-label="关闭缺陷详情" onClick={close}><X size={16} aria-hidden="true" /></button>
+      </div>
     </div>
     <div className="schedule-editor">
       <div className="schedule-editor-meta"><span className="schedule-editor-tag">{projectName} 缺陷跟踪</span></div>
       <ScheduleDescription connection={connection} project={defect.project} type="issue" item={defect.item}
+        hideItemLink onItemUrlChange={(url) => setUrlState((prev) => prev.identity === defectIdentity && prev.url === url ? prev : { identity: defectIdentity, url })}
         heading={<h3 className="schedule-defect-title">{defect.title} <DefectPriority priority={defect.priority} /></h3>} />
       {stale && <p className="hint" role="status">该缺陷已移出当前清单，已保留当前流程编辑。</p>}
       <div className="schedule-sibling-nodes">

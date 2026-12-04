@@ -177,9 +177,16 @@ export interface ConnectionInfo {
   server_version: string | null;
 }
 
+export interface LinkedStory {
+  id: string;
+  name: string;
+  url?: string | null;
+}
+
 export interface ItemDetail {
   id: CachedItem["id"];
   item_url?: string | null;
+  linked_stories?: LinkedStory[];
   fetched_at_ms: number;
   data: {
     work_item_attribute: Record<string, unknown>;
