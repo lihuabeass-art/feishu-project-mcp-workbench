@@ -310,9 +310,9 @@ describe("工作来源配置与同步互不阻塞", () => {
       };
       renderMyWork();
       await screen.findByRole("combobox", { name: "显示来源" });
-      await user.click(screen.getByRole("button", { name: "工作来源" }));
       await user.click(screen.getByRole("button", { name: "立即刷新" }));
       expect(syncTodos).toHaveBeenCalledWith("*", false, ["现有来源"]);
+      await user.click(screen.getByRole("button", { name: "工作来源" }));
 
       await user.click(screen.getByRole("button", { name: "编辑现有来源" }));
       await choose("个人工作范围", "我的已办");
@@ -366,9 +366,7 @@ describe("工作来源配置与同步互不阻塞", () => {
         expect(screen.getByText("同步新增事项")).toBeTruthy();
         await user.click(screen.getByRole("button", { name: "工作来源" }));
       }
-      if (outcome !== "patch-during-reload") {
-        expect(screen.getByRole("button", { name: "正在同步…" })).toBeTruthy();
-      }
+      expect(screen.queryByRole("button", { name: /立即刷新|正在同步/ })).toBeNull();
       expect(screen.queryByRole("button", { name: "重新读取配置" })).toBeNull();
       expect(discoverSourceFields).not.toHaveBeenCalled();
       expect(refreshSourceTypes).not.toHaveBeenCalled();
@@ -379,7 +377,6 @@ describe("工作来源配置与同步互不阻塞", () => {
           fail({ kind: "connection", message: "网络中断" });
         else if (outcome === "success") finish(report);
       });
-      await screen.findByRole("button", { name: "立即刷新" });
       await user.click(screen.getByRole("button", { name: "编辑现有来源" }));
       expect(
         screen.getByRole("combobox", { name: "个人工作范围" }).textContent,
@@ -390,12 +387,12 @@ describe("工作来源配置与同步互不阻塞", () => {
         ...report,
         patch: { added: [], modified: [], removed: [] },
       });
-      await user.click(screen.getByRole("button", { name: "立即刷新" }));
+      await user.click(screen.getByRole("button", { name: /我的工作/ }));
+      await user.click(await screen.findByRole("button", { name: "立即刷新" }));
       expect(syncTodos).toHaveBeenLastCalledWith("*", false, [
         outcome === "patch-during-reload" ? "现有来源" : "builtin-overdue",
       ]);
       if (outcome !== "failure") {
-        await user.click(screen.getByRole("button", { name: /我的工作/ }));
         await choose("显示来源", "现有来源");
         expect(screen.getByText("同步新增事项")).toBeTruthy();
       }

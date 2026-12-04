@@ -2231,16 +2231,6 @@ input {
   background: var(--warning-bg);
   color: var(--warning-text);
 }
-.source-actions {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-top: 20px;
-}
-.source-actions > span {
-  font-size: 10px;
-  color: var(--muted);
-}
 .source-types {
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -2646,9 +2636,6 @@ input {
     gap: 9px;
   }
   .section-heading {
-    flex-wrap: wrap;
-  }
-  .source-actions {
     flex-wrap: wrap;
   }
   .run-content > p > span {

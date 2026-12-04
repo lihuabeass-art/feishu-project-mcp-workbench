@@ -400,8 +400,8 @@ it("发现类型失败仅释放发现状态，同步和创建入口不受影响"
   expect(button("发现类型").disabled).toBe(true);
   await act(async () => discovery.reject({ kind: "connection", message: "类型读取失败" }));
   expect(button("发现类型").disabled).toBe(false);
-  expect(button("正在同步…").disabled).toBe(true);
   click(/我的工作/); selectStory("full");
+  expect(button("正在同步").disabled).toBe(true);
   expect(button("新建工作事项").disabled).toBe(false);
   await act(async () => sync.resolve(report));
 });

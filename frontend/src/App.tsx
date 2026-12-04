@@ -2365,16 +2365,6 @@ function Workspace() {
                 disabled={!desktop || loading || !!contextOperation}
                 editable={!!data?.capabilities?.source_queries}
                 saved={async (id) => { await reload(); if (id) changeSource(id); }} />
-              <div className="source-actions">
-                <button
-                  className="primary"
-                  disabled={syncDisabled}
-                  onClick={() => void run("sync")}
-                >
-                  <ArrowDownToLine size={16} />
-                  {syncBusy ? "正在同步…" : "立即刷新"}
-                </button>
-              </div>
               {source && source.id !== "*" ? <SourceTypes
                 key={source?.id || "unselected"}
                 source={{ ...source, type_scope: source.type_scope && {

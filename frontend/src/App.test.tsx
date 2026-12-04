@@ -1927,14 +1927,14 @@ describe("所有来源调度与清单 patch", () => {
     expect(await screen.findByText("状态 已完成")).toBeTruthy();
   });
 
-  it("来源设置中选中不可执行来源时禁止手动刷新", async () => {
+  it("来源设置中选中不可执行来源时禁止发现类型", async () => {
     const data = scheduledData();
     data.sources[1] = { ...data.sources[1], enabled: false, executable: false };
     const user = userEvent.setup();
     renderMyWork();
     await user.click(await screen.findByRole("button", { name: "工作来源" }));
     await user.click(screen.getByRole("radio", { name: "source-b" }));
-    expect((screen.getByRole("button", { name: "立即刷新" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "发现类型" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("停留在 A 时仍调度 B，空 patch 保留选中项、搜索和滚动位置且不全量回读", async () => {

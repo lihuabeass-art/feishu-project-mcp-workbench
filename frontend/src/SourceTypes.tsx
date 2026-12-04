@@ -173,7 +173,7 @@ export function SourceTypes({
         })}
         {!keys.length && (
           <p className="hint">
-            当前来源尚未发现工作类型。先同步一次，再点击「发现类型」。
+            当前来源尚未发现工作类型。请先到「我的工作」点击「立即刷新」，再回到这里点击「发现类型」。
           </p>
         )}
       </div>
