@@ -1,5 +1,5 @@
-import { useEffect, useId, useState } from "react";
-import { ArrowUpRight, ChevronDown, GitBranch, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowUpRight, ChevronDown, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { ExternalLink } from "./ExternalLink";
 import { ScheduleDescription } from "./ScheduleDescription";
@@ -40,10 +40,13 @@ function DefectPriority({ priority }: { priority?: string | null }) {
 
 const isInProgress = (status: string) => status === "处理中";
 
-function DefectStatus({ status }: { status: string }) {
-  const tone = isInProgress(status) ? "active" : status === "挂起" ? "paused"
+function defectStatusTone(status: string) {
+  return isInProgress(status) ? "active" : status === "挂起" ? "paused"
     : status === "待处理" || status === "重新打开" ? "pending" : undefined;
-  return <span className="schedule-defect-status" data-tone={tone}>{status}</span>;
+}
+
+function DefectStatus({ status }: { status: string }) {
+  return <span className="schedule-defect-status" data-tone={defectStatusTone(status)}>{status}</span>;
 }
 
 export function useScheduleDefects(read: ScheduleRead | null, snapshot: Snapshot | null | undefined, revision: number, context?: string) {
@@ -106,13 +109,14 @@ export function useScheduleDefects(read: ScheduleRead | null, snapshot: Snapshot
   };
 }
 
-export function ScheduleDefectList({ defects, currentUser, team, knownPeople, selected, select, groupStates, onGroupChange, loading, failed, ready, retry }: {
+export function ScheduleDefectList({ defects, currentUser, team, knownPeople, selected, select, openWorkflow, groupStates, onGroupChange, loading, failed, ready, retry }: {
   defects: ScheduleDefect[];
   currentUser: string;
   team: boolean;
   knownPeople: SchedulePerson[];
   selected: string;
   select: (defect: ScheduleDefect) => void;
+  openWorkflow?: (defect: ScheduleDefect, trigger: HTMLElement) => void;
   groupStates: ReadonlyMap<string, boolean>;
   onGroupChange: (owner: string, expanded: boolean) => void;
   loading: boolean;
@@ -131,13 +135,28 @@ export function ScheduleDefectList({ defects, currentUser, team, knownPeople, se
     (priorityLevel(a.priority) ?? 5) - (priorityLevel(b.priority) ?? 5) || a.title.localeCompare(b.title, "zh-CN"));
   const renderRow = (defect: ScheduleDefect) => {
     const key = defectKey(defect);
-    return <div key={key} className={`schedule-pending-card${key === selected ? " selected" : ""}`}>
+    return <div key={key} className={`schedule-pending-card${openWorkflow ? " schedule-defect-card" : ""}${key === selected ? " selected" : ""}`}>
       <button type="button" className="schedule-pending-item" aria-pressed={key === selected} onClick={() => select(defect)}>
         <span className="schedule-pending-head schedule-defect-title"><strong>{defect.title}</strong><DefectPriority priority={defect.priority} /></span>
-        <span className="schedule-pending-meta">
+        {!openWorkflow && <span className="schedule-pending-meta">
           <DefectStatus status={defect.status} />
-        </span>
+        </span>}
       </button>
+      {openWorkflow && (
+        <div className="schedule-defect-card-meta" onClick={() => select(defect)}>
+          <button type="button" className="schedule-defect-status schedule-defect-status-action"
+            data-tone={defectStatusTone(defect.status)}
+            aria-haspopup="dialog"
+            aria-description="打开流程操作"
+            title="点击打开流程操作"
+            onClick={(event) => {
+              event.stopPropagation();
+              openWorkflow(defect, event.currentTarget);
+            }}>
+            {defect.status}
+          </button>
+        </div>
+      )}
     </div>;
   };
   const groups = new Map<string, { person: SchedulePerson; defects: ScheduleDefect[] }>();
@@ -197,21 +216,20 @@ export function ScheduleDefectList({ defects, currentUser, team, knownPeople, se
   </>;
 }
 
-export function ScheduleDefectInspector({ defect, connection, projectName, workflow, stale, onWorkflowRead, onWorkflowNavigation, close }: {
+export function ScheduleDefectInspector({ defect, connection, projectName, workflow, workflowRefresh = 0, stale, onWorkflowRead, onWorkflowNavigation, close }: {
   defect: ScheduleDefect;
   connection: string;
   projectName: string;
   workflow?: { busy: boolean; submit: WorkflowSubmit };
+  workflowRefresh?: number;
   stale: boolean;
   onWorkflowRead: (loading: boolean) => void;
   onWorkflowNavigation: (state: WorkflowNavigationState | null) => void;
   close: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const defectIdentity = JSON.stringify([connection, defect.project, defect.item]);
   const [urlState, setUrlState] = useState<{ identity: string; url?: string }>({ identity: defectIdentity });
   const itemUrl = urlState.identity === defectIdentity ? urlState.url : undefined;
-  const panel = useId();
   const id = { project_key: defect.project, work_item_type_key: "issue", work_item_id: defect.item };
   return <aside className="schedule-inspector" aria-label="缺陷详情">
     <div className="schedule-inspector-head">
@@ -234,19 +252,15 @@ export function ScheduleDefectInspector({ defect, connection, projectName, workf
         heading={<h3 className="schedule-defect-title">{defect.title} <DefectPriority priority={defect.priority} /></h3>} />
       {stale && <p className="hint" role="status">该缺陷已移出当前清单，已保留当前流程编辑。</p>}
       <div className="schedule-sibling-nodes">
-        <div className="schedule-node-workflow">
-          <div className="schedule-node-workflow-header">
-            <div className="schedule-node-workflow-context"><span>缺陷状态</span><DefectStatus status={defect.status} /></div>
-            {workflow && <button type="button" className="schedule-node-workflow-trigger" aria-expanded={open} aria-controls={open ? panel : undefined} onClick={() => setOpen((value) => !value)}>
-              <GitBranch size={13} aria-hidden="true" />
-              {open ? "收起流程动作" : "查看可用流程动作"}
-              <ChevronDown className="schedule-node-workflow-chevron" size={12} aria-hidden="true" />
-            </button>}
+        <div className="schedule-node-workflow schedule-defect-workflow">
+          <div className="schedule-defect-workflow-header">
+            <strong>流程操作</strong>
+            <DefectStatus status={defect.status} />
           </div>
-          {workflow && open && <div id={panel}>
-            <Workflow item={{ id, name: defect.title }} available busy={workflow.busy} submit={workflow.submit} requireConfirmation
+          {workflow && (
+            <Workflow key={workflowRefresh} item={{ id, name: defect.title }} available busy={workflow.busy} submit={workflow.submit} requireConfirmation hideHeading
               onInitialReadChange={onWorkflowRead} onNavigationStateChange={onWorkflowNavigation} />
-          </div>}
+          )}
         </div>
       </div>
     </div>

@@ -450,6 +450,9 @@ export function SchedulePage({
   const [defectGroups, setDefectGroups] = useState(() => new Map<string, boolean>());
   const [defectWorkflow, setDefectWorkflow] = useState<WorkflowNavigationState | null>(null);
   const [defectWorkflowLoading, setDefectWorkflowLoading] = useState(false);
+  const [directDefectWorkflow, setDirectDefectWorkflow] = useState<{ defect: ScheduleDefect; trigger: HTMLElement } | null>(null);
+  const [directDefectWorkflowState, setDirectDefectWorkflowState] = useState<WorkflowNavigationState | null>(null);
+  const [defectWorkflowEpoch, setDefectWorkflowEpoch] = useState(0);
   const [selectedPerson, setSelectedPerson] = useState<string | null>(null);
   const [workflowSelection, setWorkflowSelection] = useState("");
   const [directWorkflow, setDirectWorkflow] = useState<DirectNodeWorkflow | null>(null);
@@ -457,7 +460,7 @@ export function SchedulePage({
   const [workflowLoading, setWorkflowLoading] = useState(false);
   const workflowPanelId = useId();
   const workflowTrigger = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => { setDirectWorkflow(null); }, [workflow?.context]);
+  useLayoutEffect(() => { setDirectWorkflow(null); setDirectDefectWorkflow(null); }, [workflow?.context]);
   useWorkflowSubmissions();
   const [localView, setLocalView] = useState<ScheduleMode>("mine");
   const view = viewMode ?? localView;
@@ -581,7 +584,11 @@ export function SchedulePage({
     return [visibleKey, neighbors, scopeReady];
   }, [calendarRead, snapshot, view, calendarContext, peopleCacheContext, windowStart, windowEnd, viewDays, preloadsEnabled, preloadedSession?.loadedSpace]);
   const defectWorkflowInteraction = Boolean(defectWorkflowLoading || defectWorkflow?.editing || defectWorkflow?.busy || defectWorkflow?.uncertain);
-  const workflowInteraction = !!directWorkflow || workflowEditorOpen || workflowLoading || defectWorkflowInteraction || viewSettingsOpen;
+  const defectWorkflowEditing = Boolean(defectWorkflow?.editing || directDefectWorkflowState?.editing);
+  const defectWorkflowDirty = Boolean(defectWorkflow?.dirty || directDefectWorkflowState?.dirty);
+  const defectWorkflowBusy = Boolean(defectWorkflow?.busy || directDefectWorkflowState?.busy);
+  const defectWorkflowUncertain = Boolean(defectWorkflow?.uncertain || directDefectWorkflowState?.uncertain);
+  const workflowInteraction = !!directWorkflow || !!directDefectWorkflow || workflowEditorOpen || workflowLoading || defectWorkflowInteraction || viewSettingsOpen;
   const dirty = entries.some(scheduleChanged);
   const uncertain = entries.some((entry) => entry.result === "uncertain");
   const interacting = reviewOpen || dragging || peopleLoading || datePickerOpen || workflowInteraction;
@@ -680,8 +687,17 @@ export function SchedulePage({
 
   useLayoutEffect(() => {
     onGuardChange({ dirty, busy, uncertain, ...(interacting ? { interacting: true } : {}),
-      ...(defectWorkflow && (defectWorkflow.dirty || defectWorkflow.busy || defectWorkflow.uncertain) ? { defectWorkflow } : {}) });
-  }, [dirty, busy, uncertain, interacting, defectWorkflow, onGuardChange]);
+      ...(defectWorkflowDirty || defectWorkflowBusy || defectWorkflowUncertain
+        ? {
+            defectWorkflow: {
+              editing: defectWorkflowEditing,
+              dirty: defectWorkflowDirty,
+              busy: defectWorkflowBusy,
+              uncertain: defectWorkflowUncertain,
+            },
+          }
+        : {}) });
+  }, [dirty, busy, uncertain, interacting, defectWorkflowEditing, defectWorkflowDirty, defectWorkflowBusy, defectWorkflowUncertain, onGuardChange]);
   useLayoutEffect(() => () => preloadedSession?.endInteraction?.(), []);
 
   useEffect(() => {
@@ -1577,7 +1593,13 @@ export function SchedulePage({
     : busy && submittingScheduleNodes.current.has(key) ? "此节点的排期正在同步，请等待结果。" : undefined;
   const openNodeWorkflow = useCallback((entry: Entry, id: string, name: string, trigger: HTMLElement) => {
     setWorkflowSelection("");
+    setDirectDefectWorkflow(null);
     setDirectWorkflow({ identity: { ...entry.identity, node: id }, item: workflowItemFor(entry), name, trigger });
+  }, []);
+  const openDefectWorkflow = useCallback((defect: ScheduleDefect, trigger: HTMLElement) => {
+    setWorkflowSelection("");
+    setDirectWorkflow(null);
+    setDirectDefectWorkflow({ defect, trigger });
   }, []);
   const openCalendarNode = useCallback((row: Entry, owner: string, id: string, name: string, trigger: HTMLElement) => {
     const item = scheduleItemKey(row.identity);
@@ -2553,6 +2575,7 @@ export function SchedulePage({
                       <ScheduleDefectList defects={defects} currentUser={read?.currentUserId || ""} team={view === "people"}
                         knownPeople={loadedSchedulePeople}
                         selected={selectedDefectKey} select={(defect) => { setSelected(""); setDatePickerOpen(false); setDefectSelection({ defect, auth: defectRead.auth }); }}
+                        openWorkflow={workflow ? openDefectWorkflow : undefined}
                         groupStates={defectGroups} onGroupChange={(owner, expanded) => setDefectGroups((current) => new Map(current).set(owner, expanded))}
                         loading={(!read && !error) || defectLoading} failed={defectReadFailed || (!read && !!error)} ready={defectRead.ready}
                         retry={read ? defectRead.retry : () => requestReload(() => { forceResetRef.current = true; setEpoch((value) => value + 1); })} />
@@ -3156,7 +3179,7 @@ export function SchedulePage({
 
                 {selectedDefect && <ScheduleDefectInspector key={`${read?.connection}:${selectedDefectKey}`} defect={selectedDefect}
                   connection={read?.connection || workflow?.context || ""} projectName={projectNames.get(selectedDefect.project) || selectedDefect.project}
-                  workflow={workflow} stale={!liveDefect} onWorkflowRead={setDefectWorkflowLoading} onWorkflowNavigation={setDefectWorkflow}
+                  workflow={workflow} workflowRefresh={defectWorkflowEpoch} stale={!liveDefect} onWorkflowRead={setDefectWorkflowLoading} onWorkflowNavigation={setDefectWorkflow}
                   close={() => setDefectSelection(null)} />}
                 {!selectedDefect && selectedEntry && <aside className="schedule-inspector" aria-label="排期检查器">
                   <div className="schedule-inspector-head">
@@ -3381,6 +3404,34 @@ export function SchedulePage({
                   },
                   draftNotice: workflowDraftNotice(directNodeKey),
                   writeBlocked: workflowWriteBlocked(directNodeKey),
+                }}
+              />
+            )}
+
+            {directDefectWorkflow && workflow && (
+              <Workflow
+                key={JSON.stringify([workflow.context, defectKey(directDefectWorkflow.defect)])}
+                item={{
+                  id: {
+                    project_key: directDefectWorkflow.defect.project,
+                    work_item_type_key: "issue",
+                    work_item_id: directDefectWorkflow.defect.item,
+                  },
+                  name: directDefectWorkflow.defect.title,
+                }}
+                available
+                busy={workflow.busy}
+                submit={async (request, label) => {
+                  const result = await workflow.submit(request, label);
+                  if (result?.verified) setDefectWorkflowEpoch((value) => value + 1);
+                  return result;
+                }}
+                requireConfirmation
+                onNavigationStateChange={setDirectDefectWorkflowState}
+                dialog={{
+                  title: `${directDefectWorkflow.defect.status} 流程操作`,
+                  trigger: directDefectWorkflow.trigger,
+                  close: () => setDirectDefectWorkflow((current) => current === directDefectWorkflow ? null : current),
                 }}
               />
             )}

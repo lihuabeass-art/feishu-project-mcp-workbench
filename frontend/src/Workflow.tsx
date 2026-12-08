@@ -71,7 +71,9 @@ export function Workflow({
   busy,
   submit,
   scheduleNode,
+  dialog,
   requireConfirmation = false,
+  hideHeading = false,
   onEditorChange,
   onInitialReadChange,
   onNavigationStateChange,
@@ -88,7 +90,9 @@ export function Workflow({
     draftNotice?: string;
     writeBlocked?: string;
   };
+  dialog?: { title?: string; trigger: HTMLElement; close: () => void };
   requireConfirmation?: boolean;
+  hideHeading?: boolean;
   onEditorChange?: (open: boolean) => void;
   onInitialReadChange?: (loading: boolean) => void;
   onNavigationStateChange?: (state: WorkflowNavigationState | null) => void;
@@ -112,7 +116,7 @@ export function Workflow({
   const [returnCheckError, setReturnCheckError] = useState("");
   const [actionOpenError, setActionOpenError] = useState<{ id: string; message: string } | null>(null);
   const [loading, setLoading] = useState(() =>
-    Boolean(scheduleNode?.dialog && available && item.id.project_key && item.id.work_item_type_key));
+    Boolean((dialog ?? scheduleNode?.dialog) && available && item.id.project_key && item.id.work_item_type_key));
   const [fieldBusy, setFieldBusy] = useState<Record<string, boolean>>({});
   const [revision, setRevision] = useState(0);
   const flight = useRef(false);
@@ -127,7 +131,7 @@ export function Workflow({
   const nodeId = scheduleNode?.id;
   const confirmationRequired = !!scheduleNode || requireConfirmation;
   const scheduleTrigger = scheduleNode?.triggerRef;
-  const directDialog = scheduleNode?.dialog;
+  const directDialog = dialog ?? scheduleNode?.dialog;
   const directTrigger = directDialog?.trigger;
   const tryInitialAction = useRef(!!directDialog);
   const actionIds = nodeId ? nodeWorkflowActionIds(nodeId) : undefined;
@@ -1468,7 +1472,7 @@ export function Workflow({
           }}>
           <div className="schedule-review-header">
             <div>
-              <h2 id={`${fieldId}-schedule-title`} ref={editorHeading} tabIndex={-1}>{scheduleNode ? `${scheduleNode.name} 流程操作` : "流程操作"}</h2>
+              <h2 id={`${fieldId}-schedule-title`} ref={editorHeading} tabIndex={-1}>{dialog?.title || (scheduleNode ? `${scheduleNode.name} 流程操作` : "流程操作")}</h2>
               <p>{item.name || item.id.work_item_id}</p>
             </div>
             <button type="button" className="icon-button" disabled={dialogCloseLocked}
@@ -1485,7 +1489,7 @@ export function Workflow({
       className={`detail-section workflow${editorOpen ? " workflow-active" : ""}${directDialog ? " workflow-stage schedule-workflow-actions" : ""}`}
       ref={workflowRef}
     >
-      {!nodeId && <h3>流程操作</h3>}
+      {!nodeId && !directDialog && !hideHeading && <h3>流程操作</h3>}
       {!available ? (
         <p className="hint">当前版本暂不支持流程操作，请更新桌面应用后重试。</p>
       ) : !item.id.project_key || !item.id.work_item_type_key ? (
@@ -1522,7 +1526,7 @@ export function Workflow({
               </div>
             ))}
           {!loading && (
-            <div hidden={!!action}>
+            <div className="workflow-actions-list" hidden={!!action}>
               {flowActions?.length === 0 && (
                 <p className="hint">当前没有可执行的动作。</p>
               )}
@@ -1611,15 +1615,17 @@ export function Workflow({
                 </div>
                 );
               })}
-              <button
-                className="text-button"
-                disabled={locked}
-                onClick={() => options
-                  ? void checkRemote(true)
-                  : setRevision((v) => v + 1)}
-              >
-                重新读取动作
-              </button>
+              <div className="workflow-actions-footer">
+                <button
+                  className="text-button"
+                  disabled={locked}
+                  onClick={() => options
+                    ? void checkRemote(true)
+                    : setRevision((v) => v + 1)}
+                >
+                  重新读取动作
+                </button>
+              </div>
             </div>
           )}
         </>

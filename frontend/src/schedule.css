@@ -490,6 +490,42 @@
 .schedule-defect-status[data-tone="active"] { --defect-tone: #558e7d; }
 .schedule-defect-status[data-tone="paused"] { --defect-tone: #82798f; }
 
+.schedule-defect-card .schedule-pending-item {
+  padding-bottom: 5px;
+}
+
+.schedule-defect-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  padding: 0 11px 10px;
+  cursor: pointer;
+}
+
+.schedule-defect-status-action {
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.schedule-defect-status-action:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--defect-tone) 46%, var(--line));
+  background: color-mix(in srgb, var(--defect-tone) 16%, var(--surface-solid));
+  color: var(--heading);
+  filter: none;
+}
+
+.schedule-defect-status-action:active:not(:disabled) {
+  border-color: color-mix(in srgb, var(--defect-tone) 56%, var(--line));
+  background: color-mix(in srgb, var(--defect-tone) 22%, var(--surface-solid));
+  transform: none;
+}
+
+.schedule-defect-status-action:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .schedule-defect-group > .schedule-group {
   width: 100%;
 }
@@ -2366,6 +2402,63 @@ button.schedule-parallel-node-name:is(:hover, :focus-visible) {
   border: 0;
 }
 
+.schedule-defect-workflow-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.schedule-defect-workflow-header strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--heading);
+}
+
+.schedule-defect-workflow .workflow-actions-list:not([hidden]) {
+  display: grid;
+  gap: 6px;
+}
+
+.schedule-defect-workflow .workflow-option {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.schedule-defect-workflow .workflow-option > button.secondary {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.schedule-defect-workflow .workflow-option > .hint {
+  margin: 0;
+  padding-left: 2px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+
+.schedule-defect-workflow .workflow-actions-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.schedule-defect-workflow .workflow-actions-footer .text-button {
+  font-size: 11px;
+}
+
 .schedule-sibling-list {
   display: flex;
   flex-direction: column;
@@ -2623,6 +2716,11 @@ button.schedule-parallel-node-name:is(:hover, :focus-visible) {
   max-height: min(84dvh, 760px);
 }
 
+.schedule-workflow-dialog[data-workflow-phase="actions"],
+.schedule-workflow-dialog[data-workflow-phase="loading"] {
+  width: min(420px, 100%);
+}
+
 .schedule-workflow-dialog .schedule-review-header {
   flex-shrink: 0;
   overflow-wrap: anywhere;
@@ -2635,7 +2733,49 @@ button.schedule-parallel-node-name:is(:hover, :focus-visible) {
 .schedule-workflow-dialog .schedule-workflow-actions {
   border: 0;
   margin: 0;
-  padding: 12px clamp(8px, 3vw, 20px);
+  padding: 14px 18px 16px;
+}
+
+.schedule-workflow-dialog .schedule-workflow-actions .workflow-actions-list:not([hidden]) {
+  display: grid;
+  gap: 8px;
+}
+
+.schedule-workflow-dialog .schedule-workflow-actions .workflow-option {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.schedule-workflow-dialog .schedule-workflow-actions .workflow-option > button.secondary {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 9px 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.schedule-workflow-dialog .schedule-workflow-actions .workflow-option > .hint {
+  margin: 0;
+  padding-left: 2px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+
+.schedule-workflow-dialog .schedule-workflow-actions .workflow-actions-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.schedule-workflow-dialog .schedule-workflow-actions .workflow-actions-footer .text-button {
+  font-size: 12px;
 }
 
 .schedule-workflow-loading {
@@ -3012,6 +3152,14 @@ button.schedule-parallel-node-name:is(:hover, :focus-visible) {
   .schedule-defect-status {
     border: 1px solid var(--line);
     background: var(--surface-solid);
+  }
+  .schedule-defect-status-action:hover:not(:disabled) {
+    border-color: var(--border-strong);
+    background: var(--surface-hover);
+  }
+  .schedule-defect-status-action:active:not(:disabled) {
+    border-color: var(--border-strong);
+    background: var(--surface-selected);
   }
   .schedule-refresh-notice > div { box-shadow: 0 8px 28px rgba(0, 0, 0, 0.12); }
   .schedule-pending-item .schedule-dwell-duration {

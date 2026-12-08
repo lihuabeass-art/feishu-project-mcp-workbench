@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
+import { useCallback, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { cachedItemDetail, getWorkflowActions, refreshItemDetail } from "./api";
-import { SchedulePage, type ScheduleSessionController } from "./SchedulePage";
+import { SchedulePage, type ScheduleGuard, type ScheduleSessionController } from "./SchedulePage";
 import type { ScheduleRead } from "./scheduleApi";
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({ ...await importOriginal<typeof import("@tauri-apps/api/core")>(), invoke: vi.fn() }));
@@ -41,8 +42,11 @@ it("自己的缺陷可打开说明和状态流程，人员排期按负责人展�
   render(<SchedulePage {...props} />);
   fireEvent.click(await screen.findByRole("tab", { name: "未解决缺陷 1" }));
   const mineButton = screen.getByRole("button", { name: /导出漏掉筛选条件/ });
+  const mineCard = mineButton.closest(".schedule-pending-card") as HTMLElement;
   expect(within(mineButton).getByText("P1").getAttribute("data-level")).toBe("1");
-  expect(within(mineButton).getByText("待处理").getAttribute("data-tone")).toBe("pending");
+  const statusButton = within(mineCard).getByRole("button", { name: "待处理" });
+  expect(statusButton.getAttribute("data-tone")).toBe("pending");
+  expect(statusButton.getAttribute("aria-haspopup")).toBe("dialog");
   expect(mineButton.textContent).not.toContain("#100");
   expect(screen.queryByRole("button", { name: /附件预览空白/ })).toBeNull();
   const calendar = document.querySelector(".schedule-calendar");
@@ -54,7 +58,7 @@ it("自己的缺陷可打开说明和状态流程，人员排期按负责人展�
   expect((await within(head as HTMLElement).findByRole("link", { name: /打开飞书事项/ })).getAttribute("href")).toBe("https://project.feishu.cn/space/issue/detail/100");
   const linked = inspector.getByLabelText("所属需求");
   expect(within(linked).getByRole("link", { name: /智能应用支持个人收藏与收藏筛选/ }).getAttribute("href")).toBe("https://project.feishu.cn/space/story/detail/88");
-  fireEvent.click(inspector.getByRole("button", { name: "查看可用流程动作" }));
+  expect(inspector.queryByRole("button", { name: /查看可用流程动作|收起流程动作/ })).toBeNull();
   await inspector.findByRole("button", { name: "解决缺陷" });
   expect(getWorkflowActions).toHaveBeenCalledWith(id);
   expect(inspector.queryByLabelText("开始日期")).toBeNull();
@@ -86,7 +90,6 @@ it("后台缺陷读取发起后打开流程，保留正在填写的缺陷与草�
   await waitFor(() => expect(finish).toBeTypeOf("function"));
   fireEvent.click(screen.getByRole("button", { name: /导出漏掉筛选条件/ }));
   const inspector = within(screen.getByLabelText("缺陷详情"));
-  fireEvent.click(inspector.getByRole("button", { name: "查看可用流程动作" }));
   fireEvent.click(await inspector.findByRole("button", { name: "解决缺陷" }));
   const dialog = within(await screen.findByRole("dialog", { name: "流程操作" }));
   expect(inspector.queryByRole("textbox", { name: /解决说明/ })).toBeNull();
@@ -110,7 +113,6 @@ it("缺陷状态操作与节点操作使用独立弹层，保留草稿并始终�
   fireEvent.click(await screen.findByRole("tab", { name: "未解决缺陷 1" }));
   fireEvent.click(screen.getByRole("button", { name: /导出漏掉筛选条件/ }));
   const inspector = within(screen.getByLabelText("缺陷详情"));
-  fireEvent.click(inspector.getByRole("button", { name: "查看可用流程动作" }));
   const trigger = await inspector.findByRole("button", { name: "解决缺陷" });
   fireEvent.click(trigger);
   const dialog = within(screen.getByRole("dialog", { name: "流程操作" }));
@@ -286,4 +288,97 @@ it("切换到无飞书链接的另一条缺陷时不残留上一条缺陷的顶�
   const secondHead = screen.getByLabelText("缺陷详情").querySelector(".schedule-inspector-head")!;
   expect(within(secondHead as HTMLElement).queryByRole("link", { name: /打开飞书事项/ })).toBeNull();
   expect(inspector.queryByLabelText("所属需求")).toBeNull();
+});
+
+it("点击左侧缺陷状态直接打开流程操作弹层，无需先打开右侧缺陷详情", async () => {
+  const activeDefect = { ...mine, status: "处理中" };
+  vi.mocked(invoke).mockImplementation(async (command) => command === "load_schedule_defects"
+    ? { defects: [activeDefect], failed_projects: [] } : { targets: [], complete: true });
+  vi.mocked(getWorkflowActions).mockResolvedValue({
+    version: "current",
+    actions: [
+      { id: "state:resolve", kind: "state", label: "流转到「已解决」", fields: [{ key: "result", label: "解决结果", kind: "text", required: true }] },
+      { id: "state:pause", kind: "state", label: "流转到「挂起」", fields: [] },
+    ],
+  });
+  const onGuardChange = vi.fn();
+  render(<SchedulePage {...props} onGuardChange={onGuardChange} />);
+  fireEvent.click(await screen.findByRole("tab", { name: "未解决缺陷 1" }));
+  const statusTrigger = screen.getByRole("button", { name: "处理中" });
+  fireEvent.click(statusTrigger);
+  expect(screen.queryByLabelText("缺陷详情")).toBeNull();
+  const dialog = within(await screen.findByRole("dialog", { name: "处理中 流程操作" }));
+  expect(dialog.queryByRole("heading", { level: 3, name: "流程操作" })).toBeNull();
+  const resolveBtn = await dialog.findByRole("button", { name: "流转到「已解决」" });
+  expect(dialog.getByRole("button", { name: "流转到「挂起」" })).toBeTruthy();
+  fireEvent.click(resolveBtn);
+  fireEvent.change(dialog.getByRole("textbox", { name: /解决结果/ }), { target: { value: "已修复" } });
+  expect(onGuardChange).toHaveBeenLastCalledWith(expect.objectContaining({
+    interacting: true,
+    defectWorkflow: expect.objectContaining({ dirty: true }),
+  }));
+  fireEvent.click(dialog.getByRole("button", { name: "关闭流程表单" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "处理中 流程操作" })).toBeNull());
+  expect(document.activeElement).toBe(statusTrigger);
+});
+
+it("左侧缺陷状态仅有一项可用动作时直接进入表单并支持核对提交", async () => {
+  vi.mocked(getWorkflowActions).mockResolvedValue({
+    version: "current",
+    actions: [{ id: "state:start", kind: "state", label: "流转到「处理中」", fields: [] }],
+  });
+  const submit = vi.fn().mockResolvedValue({ outcome: "succeeded", verified: true });
+  render(<SchedulePage {...props} workflow={{ ...props.workflow, submit }} />);
+  fireEvent.click(await screen.findByRole("tab", { name: "未解决缺陷 1" }));
+  fireEvent.click(screen.getByRole("button", { name: /导出漏掉筛选条件/ }));
+  const inspector = within(screen.getByLabelText("缺陷详情"));
+  await inspector.findByRole("button", { name: "流转到「处理中」" });
+  expect(getWorkflowActions).toHaveBeenCalledTimes(1);
+
+  const statusTrigger = screen.getByRole("button", { name: "待处理" });
+  fireEvent.click(statusTrigger);
+  const dialog = within(await screen.findByRole("dialog", { name: "待处理 流程操作" }));
+  const submitBtn = await dialog.findByRole("button", { name: "提交" });
+  fireEvent.click(submitBtn);
+  const review = within(await dialog.findByRole("region", { name: "提交前二次确认" }));
+  fireEvent.click(review.getByRole("button", { name: /我已核对/ }));
+  fireEvent.click(review.getByRole("button", { name: "确认流转到「处理中」" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    action_id: "state:start",
+  }), "流转到「处理中」"));
+  await waitFor(() => expect(getWorkflowActions).toHaveBeenCalledTimes(3));
+});
+
+it("父组件响应 onGuardChange 重渲染时，点击左侧缺陷状态和右侧详情不会触发无限更新循环", async () => {
+  const activeDefect = { ...mine, status: "处理中" };
+  vi.mocked(invoke).mockImplementation(async (command) => command === "load_schedule_defects"
+    ? { defects: [activeDefect], failed_projects: [] } : { targets: [], complete: true });
+  vi.mocked(getWorkflowActions).mockResolvedValue({
+    version: "current",
+    actions: [
+      { id: "state:resolve", kind: "state", label: "流转到「已解决」", fields: [] },
+      { id: "state:pause", kind: "state", label: "流转到「挂起」", fields: [] },
+    ],
+  });
+  let guardUpdates = 0;
+  function Host() {
+    const [, setGuard] = useState<ScheduleGuard>({ dirty: false, busy: false, uncertain: false });
+    const handleGuard = useCallback((next: ScheduleGuard) => {
+      guardUpdates += 1;
+      setGuard(next);
+    }, []);
+    return <SchedulePage {...props} onGuardChange={handleGuard} />;
+  }
+  render(<Host />);
+  fireEvent.click(await screen.findByRole("tab", { name: "未解决缺陷 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "处理中" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "处理中 流程操作" }));
+  await dialog.findByRole("button", { name: "流转到「已解决」" });
+  expect(guardUpdates).toBeLessThan(20);
+  fireEvent.click(dialog.getByRole("button", { name: "关闭流程表单" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "处理中 流程操作" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: /导出漏掉筛选条件/ }));
+  const inspector = within(screen.getByLabelText("缺陷详情"));
+  await inspector.findByRole("button", { name: "流转到「已解决」" });
+  expect(guardUpdates).toBeLessThan(30);
 });
