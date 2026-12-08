@@ -66,9 +66,16 @@ pub fn load_calendar_with_progress(
     session: &Session, connection: Option<&str>, current_user: Option<&str>, range: &Dates,
     scopes: Vec<HistoryScope>, cache_people: bool, progress: ProgressSink,
 ) -> Result<CalendarResult, BackendError> {
+    load_calendar_in_space(session, connection, current_user, range, scopes, cache_people, progress, None)
+}
+
+pub fn load_calendar_in_space(
+    session: &Session, connection: Option<&str>, current_user: Option<&str>, range: &Dates,
+    scopes: Vec<HistoryScope>, cache_people: bool, progress: ProgressSink, space: Option<&str>,
+) -> Result<CalendarResult, BackendError> {
     let observed_at = crate::sync::now_ms();
-    let key = cache_people.then(|| people_cache_key(session, connection, current_user, range, &scopes).ok().flatten()).flatten();
-    let result = read_calendar(session, connection, current_user, range, scopes, progress)?;
+    let key = (cache_people && space.is_none()).then(|| people_cache_key(session, connection, current_user, range, &scopes).ok().flatten()).flatten();
+    let result = read_calendar(session, connection, current_user, range, scopes, progress, space)?;
     if result.complete || !result.targets.is_empty() {
         if let Some((scope, page)) = key {
             if let Ok(snapshot) = serde_json::to_value(&result) {
@@ -82,6 +89,7 @@ pub fn load_calendar_with_progress(
 async fn discover_calendar_scopes(
     session: &Session,
     client: &dyn TodoSource,
+    space: Option<&str>,
 ) -> Result<(Vec<HistoryScope>, bool), BackendError> {
     let mut scopes = Vec::new();
     let mut source_filters = Vec::new();
@@ -92,7 +100,7 @@ async fn discover_calendar_scopes(
     }) {
         let filter = session.source_type_scope(&source.id)?;
         for kind in session.source_types(&source.id)? {
-            if filter
+            if space.is_none_or(|space| kind.project_key == space) && filter
                 .as_ref()
                 .is_none_or(|scope| scope.allows(&kind.project_key, &kind.type_key))
             {
@@ -112,7 +120,9 @@ async fn discover_calendar_scopes(
 
     // 初次进入时从空间和类型目录确定范围，不等待待办页及事项详情。
     let mut spaces = session.store.workspace_catalog()?;
-    if spaces.is_empty() {
+    if let Some(space) = space {
+        spaces = vec![crate::catalog::SpaceCatalog { project_key: space.to_owned(), name: None, simple_name: None, projects: Vec::new() }];
+    } else if spaces.is_empty() {
         spaces = crate::catalog::discover_spaces(client, Vec::new(), session.config.max_pages)
             .await?
             .spaces;
@@ -162,12 +172,12 @@ pub fn load_calendar(
     range: &Dates,
     scopes: Vec<HistoryScope>,
 ) -> Result<CalendarResult, BackendError> {
-    read_calendar(session, connection, current_user, range, scopes, None)
+    read_calendar(session, connection, current_user, range, scopes, None, None)
 }
 
 fn read_calendar(
     session: &Session, connection: Option<&str>, current_user: Option<&str>, range: &Dates,
-    mut scopes: Vec<HistoryScope>, progress: ProgressSink,
+    mut scopes: Vec<HistoryScope>, progress: ProgressSink, space: Option<&str>,
 ) -> Result<CalendarResult, BackendError> {
     match (date_ms(&range.start), date_ms(&range.end)) {
         (Some(start), Some(end)) if (0..14 * 86_400_000).contains(&(end - start)) => {}
@@ -187,8 +197,9 @@ fn read_calendar(
                 None => txt(&read_schedule_account(client).await?["user_key"]),
             };
         let mut complete = true;
+        if let Some(space) = space { scopes.retain(|scope| scope.project == space); }
         if scopes.is_empty() {
-            (scopes, complete) = discover_calendar_scopes(session, client).await?;
+            (scopes, complete) = discover_calendar_scopes(session, client, space).await?;
         }
         for scope in &mut scopes {
             scope.users.push(current_user.clone());

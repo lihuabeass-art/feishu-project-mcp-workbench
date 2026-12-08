@@ -249,6 +249,7 @@ pub struct CachedType {
 #[derive(Debug, Clone, Default)]
 pub struct TypeScope {
     keys: std::collections::HashSet<String>,
+    spaces: Option<std::collections::HashSet<String>>,
     // 保存的用户配置按关闭类型过滤，未见过的类型默认放行。
     disabled_types: Option<std::collections::HashSet<String>>,
 }
@@ -266,17 +267,24 @@ impl TypeScope {
         for (project_key, type_key) in pairs {
             keys.insert(Self::key(project_key, type_key));
         }
-        Self { keys, disabled_types: None }
+        Self { keys, disabled_types: None, spaces: None }
     }
     fn key(project_key: &str, type_key: &str) -> String {
         format!("{project_key}\u{0}{type_key}")
     }
 
     pub fn allows(&self, project_key: &str, type_key: &str) -> bool {
-        self.disabled_types.as_ref().map_or_else(
+        self.spaces.as_ref().is_none_or(|spaces| spaces.contains(project_key)) && self.disabled_types.as_ref().map_or_else(
             || self.keys.contains(&Self::key(project_key, type_key)),
             |disabled| !disabled.contains(type_key),
         )
+    }
+
+    pub(crate) fn restrict_spaces(scope: Option<Self>, spaces: &[String]) -> Option<Self> {
+        if spaces.is_empty() { return scope; }
+        let mut scope = scope.unwrap_or_else(|| Self { disabled_types: Some(Default::default()), ..Self::default() });
+        scope.spaces = Some(spaces.iter().cloned().collect());
+        Some(scope)
     }
 
     pub fn len(&self) -> usize {
@@ -1393,7 +1401,7 @@ impl Store {
             let (project_key, type_key) = row?;
             keys.insert(TypeScope::key(&project_key, &type_key));
         }
-        Ok(Some(TypeScope { keys, disabled_types: Some(disabled_types) }))
+        Ok(Some(TypeScope { keys, disabled_types: Some(disabled_types), spaces: None }))
     }
 
     // ---------- 动作执行流水（幂等 + 结果不确定时绝不谎报成功） ----------

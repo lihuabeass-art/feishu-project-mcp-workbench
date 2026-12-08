@@ -157,7 +157,7 @@ impl Session {
         trigger: RunTrigger,
         cache: std::sync::Arc<crate::source_query::DetailCache>,
     ) -> Result<SyncReport, BackendError> {
-        runtime()?.block_on(self.sync_source_async(source_id, trigger, cache, None))
+        runtime()?.block_on(self.sync_source_async(source_id, trigger, cache, None, &[]))
     }
 
     async fn sync_source_async(
@@ -166,13 +166,14 @@ impl Session {
         trigger: RunTrigger,
         cache: std::sync::Arc<crate::source_query::DetailCache>,
         progress: Option<&(dyn Fn() + Send + Sync)>,
+        spaces: &[String],
     ) -> Result<SyncReport, BackendError> {
         // 来源 id 既用于「本轮是否可执行」的校验，也是类型范围的存储键。
         let source = self.config.select_todo_source(source_id)?.clone();
         let source_id_owned = source.id.clone();
         let query = source.todo.clone().unwrap_or(PersonalTodoQuery{action:TodoAction::Todo,todo_scope:None,asset_key:None});
         // 桌面端始终读取来源内全部类型；CLI 的显式范围继续由调用方选择。
-        let scope = self.source_type_scope(&source_id_owned)?;
+        let scope = crate::store::TypeScope::restrict_spaces(self.source_type_scope(&source_id_owned)?, spaces);
         let credential = self.credential()?;
         let mut client = self.client(&credential);
         let mut reader=crate::source_query::SourceReader::new(&client,&source,&self.store,scope.as_ref(),self.config.max_pages)
@@ -242,8 +243,21 @@ impl Session {
                     input.types.insert(kind.type_key);
                 }
             }
-            let result = runtime()?.block_on(crate::catalog::refresh_catalog(&client, inputs,
-                self.store.workspace_catalog()?, self.config.max_pages, Some(credential.token().expose())))?;
+            let cached = self.store.workspace_catalog()?;
+            let result = runtime()?.block_on(async {
+                let (spaces, discovery_error) = match crate::catalog::discover_spaces(&client, cached.clone(), self.config.max_pages).await {
+                    Ok(discovery) => (discovery.spaces, None),
+                    Err(error) => (cached, Some(error)),
+                };
+                let token = Some(credential.token().expose());
+                let mut result = crate::catalog::refresh_catalog(&client, inputs, spaces, self.config.max_pages, token).await?;
+                if let Some(error) = discovery_error {
+                    crate::diagnostics::record_catalog_failure(&error, token);
+                    result.warning_kinds.push(error.kind().as_str().to_owned());
+                    result.warnings.push(error.safe_message(token));
+                }
+                Ok::<_, BackendError>(result)
+            })?;
             if !self.store.save_workspace_catalog(generation, &result.spaces)? {
                 return Err(BackendError::conflict("空间与项目目录读取已过期，请重新刷新"));
             }
@@ -303,6 +317,12 @@ impl Session {
     pub fn sync_sources_with_progress(&self, ids: &[String], trigger: RunTrigger,
         on_patch: impl Fn(Value) + Send + Sync,
     ) -> Result<serde_json::Value, BackendError> {
+        self.sync_sources_in_spaces(ids, trigger, &[], on_patch)
+    }
+
+    pub fn sync_sources_in_spaces(&self, ids: &[String], trigger: RunTrigger, spaces: &[String],
+        on_patch: impl Fn(Value) + Send + Sync,
+    ) -> Result<serde_json::Value, BackendError> {
         if ids.is_empty() { return Err(BackendError::validation("请选择至少一个已启用来源")); }
         let started = std::time::Instant::now();
         let filter = ItemFilter { limit: Some(i64::MAX), ..Default::default() };
@@ -335,7 +355,7 @@ impl Session {
         let mut checks = Vec::new();
         let mut rejected = 0;
         let mut success = true;
-        for (id, result) in self.sync_source_batch(ids, trigger, cache, Some(&progress))? {
+        for (id, result) in self.sync_source_batch(ids, trigger, cache, Some(&progress), spaces)? {
             match result {
                 Ok(report) => {
                     success &= report.is_success() && report.complete;
@@ -378,7 +398,7 @@ impl Session {
         let mut primary_error:Option<BackendError>=None;
         let mut succeeded=0;
         let cache=std::sync::Arc::new(crate::source_query::DetailCache::default());
-        for (id, result) in self.sync_source_batch(&ids, trigger, cache, None)? {
+        for (id, result) in self.sync_source_batch(&ids, trigger, cache, None, &[])? {
             let report=match result{Ok(r)=>r,Err(e)=>{
                 errors.push(format!("{id}: {e}"));
                 if primary_error.is_none() || matches!(e.kind(),crate::error::ErrorKind::Auth|crate::error::ErrorKind::Credential|crate::error::ErrorKind::Config|crate::error::ErrorKind::Validation){primary_error=Some(e);}
@@ -413,12 +433,13 @@ impl Session {
     fn sync_source_batch(&self, ids: &[String], trigger: RunTrigger,
         cache: std::sync::Arc<crate::source_query::DetailCache>,
         progress: Option<&(dyn Fn() + Send + Sync)>,
+        spaces: &[String],
     ) -> Result<Vec<(String, Result<SyncReport, BackendError>)>, BackendError> {
         Ok(runtime()?.block_on(collect_source_checks(ids, |id| {
             let cache = cache.clone();
             async move {
                 let result = if self.config.sources.iter().any(|s| s.id == id && s.enabled) {
-                    self.sync_source_async(Some(&id), trigger, cache, progress).await
+                    self.sync_source_async(Some(&id), trigger, cache, progress, spaces).await
                 } else { Err(BackendError::validation("来源不存在或已停用")) };
                 result
             }

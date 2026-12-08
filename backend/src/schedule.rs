@@ -23,7 +23,7 @@ pub use cache::{people_cache_scope, read_cached_people, save_cached_people};
 mod avatars;
 pub use avatars::load_avatar;
 mod history;
-pub use history::{load_calendar, load_people_calendar, load_calendar_with_progress, read_cached_people_calendar, CalendarResult, HistoryScope};
+pub use history::{load_calendar, load_calendar_in_space, load_people_calendar, load_calendar_with_progress, read_cached_people_calendar, CalendarResult, HistoryScope};
 mod people;
 mod people_refresh;
 pub use people_refresh::{discover_people_items, refresh_people_item, PeopleItem, PeopleItemDiscovery, PeopleItemRefresh};
@@ -195,6 +195,7 @@ type ScheduleConfigs = BTreeMap<(String, String), Result<bool, ()>>;
 #[derive(Clone)]
 pub struct ScheduleSession {
     pub view: LoadResult,
+    pub space: Option<String>,
     fingerprint: String,
     frozen: HashSet<String>,
     frozen_nodes: HashSet<(String, String, String, String)>,
@@ -468,10 +469,14 @@ impl ScheduleSession {
     }
 
     pub fn load_recent_with_progress(session: &Session, include_people: bool, resume: bool, progress: ProgressSink) -> Result<Self, BackendError> {
+        Self::load_recent_in_space(session, include_people, resume, progress, None)
+    }
+
+    pub fn load_recent_in_space(session: &Session, include_people: bool, resume: bool, progress: ProgressSink, space: Option<&str>) -> Result<Self, BackendError> {
         let now = chrono::Utc::now().with_timezone(&FixedOffset::east_opt(8 * 3600).unwrap());
         let monday = now.date_naive().week(chrono::Weekday::Mon).first_day();
         let range = Dates { start: monday.to_string(), end: (monday + chrono::Days::new(13)).to_string() };
-        crate::diagnostics::schedule_read(|| Self::load_internal_traced(session, true, Some(range), include_people, resume, progress))
+        crate::diagnostics::schedule_read(|| Self::load_internal_traced(session, true, Some(range), include_people, resume, progress, space))
     }
 
     pub fn load_all(session: &Session) -> Result<Self, BackendError> {
@@ -495,10 +500,10 @@ impl ScheduleSession {
     }
 
     fn load_internal(session: &Session, filter_mine: bool) -> Result<Self, BackendError> {
-        crate::diagnostics::schedule_read(|| Self::load_internal_traced(session, filter_mine, None, false, false, None))
+        crate::diagnostics::schedule_read(|| Self::load_internal_traced(session, filter_mine, None, false, false, None, None))
     }
 
-    fn load_internal_traced(session: &Session, filter_mine: bool, recent_range: Option<Dates>, include_people: bool, resume: bool, progress: ProgressSink) -> Result<Self, BackendError> {
+    fn load_internal_traced(session: &Session, filter_mine: bool, recent_range: Option<Dates>, include_people: bool, resume: bool, progress: ProgressSink, space: Option<&str>) -> Result<Self, BackendError> {
         crate::diagnostics::schedule_stage("schedule_credentials");
         let credential_started = std::time::Instant::now();
         let fingerprint = match fingerprint(session) {
@@ -549,13 +554,14 @@ impl ScheduleSession {
                             &mut sources,
                             &mut state,
                             progress,
+                            space,
                         )
                         .await?;
                         retain_recent_targets(&mut view);
                         if filter_mine {
                             if !view.current_user.trim().is_empty() {
                                 let mut extra = Vec::new();
-                                if include_people { repair = RepairRound::start(session, &fingerprint, &view.current_user, resume); }
+                                if include_people && space.is_none() { repair = RepairRound::start(session, &fingerprint, &view.current_user, resume); }
                                 crate::diagnostics::schedule_stage("schedule_related_items");
                                 expand_cached_non_todo_items(
                                     session,
@@ -576,6 +582,7 @@ impl ScheduleSession {
                                     include_people.then_some(view.history_scopes.as_slice()),
                                     progress,
                                     &mut repair,
+                                    space,
                                 )
                                 .await;
                                 view.failed_items = view.item_errors.len();
@@ -671,6 +678,7 @@ impl ScheduleSession {
         repair.finish(&view, &state.schedule_configs, &state.transition_required);
         Ok(Self {
             view,
+            space: space.map(str::to_owned),
             fingerprint,
             frozen: HashSet::new(),
             frozen_nodes: HashSet::new(),
@@ -730,7 +738,9 @@ impl ScheduleSession {
         let credential = session.credential()?;
         let client = crate::remote::shared(&session.config, &credential);
         let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let mut repair = RepairRound::start(session, &self.fingerprint, &self.view.current_user, false);
+        let mut repair = if self.space.is_none() {
+            RepairRound::start(session, &self.fingerprint, &self.view.current_user, false)
+        } else { RepairRound::default() };
         crate::remote::runtime()?.block_on(crate::mcp::count_schedule_rpcs(count.clone(), async {
             crate::diagnostics::schedule_stage("schedule_team_items");
             self.view.targets.append(&mut self.deferred_targets);
@@ -756,6 +766,7 @@ impl ScheduleSession {
                 Some(&self.view.history_scopes),
                 progress,
                 &mut repair,
+                self.space.as_deref(),
             )
             .await;
             self.view.failed_items = self.view.item_errors.len();
@@ -1142,6 +1153,7 @@ async fn load_remote(
     statuses: &mut [SourceStatus],
     state: &mut LoadState,
     progress: ProgressSink<'_>,
+    space: Option<&str>,
 ) -> Result<(), BackendError> {
     let account = async {
         crate::diagnostics::schedule_stage("schedule_account");
@@ -1160,7 +1172,8 @@ async fn load_remote(
         }
         Err(_) => view.account_error = Some("未能确认当前飞书账号，请检查连接后重试".into()),
     }
-    let items = items?;
+    let mut items = items?;
+    if let Some(space) = space { items.retain(|(project, _, _), _| project == space); }
     view.defect_projects = items.keys().filter(|(_, kind, _)| kind == "issue")
         .map(|(project, _, _)| project.clone()).collect::<BTreeSet<_>>().into_iter().collect();
     let cached_flow_kinds: HashMap<(String, String, String), crate::model::domain::FlowKind> = session
@@ -1437,6 +1450,7 @@ async fn expand_cached_non_todo_items(
     history_scopes: Option<&[HistoryScope]>,
     progress: ProgressSink<'_>,
     repair: &mut RepairRound,
+    space: Option<&str>,
 ) {
     let mut allowed_sources: BTreeMap<String, Option<crate::store::TypeScope>> = BTreeMap::new();
     for source in &session.config.sources {
@@ -1458,6 +1472,7 @@ async fn expand_cached_non_todo_items(
     for cached in cached_items {
         let id = cached.item.id.clone();
         let (project, kind, item_num) = id.key_tuple();
+        if space.is_some_and(|space| space != project) { continue; }
         if project.trim().is_empty() || kind.trim().is_empty() || item_num.trim().is_empty() {
             continue;
         }
@@ -1528,7 +1543,8 @@ async fn expand_cached_non_todo_items(
                         }
                     }
                 }
-                let (stories, complete, _) = people::associated_stories(client.as_ref(), &discovery.spaces, max_pages).await;
+                let spaces: Vec<_> = discovery.spaces.into_iter().filter(|entry| space.is_none_or(|space| entry.project_key == space)).collect();
+                let (stories, complete, _) = people::associated_stories(client.as_ref(), &spaces, max_pages).await;
                 (stories, complete)
             }
             Err(_) => (Vec::new(), false),
@@ -3227,6 +3243,20 @@ mod tests {
     }
 
     #[test]
+    fn scoped_schedule_skips_details_outside_selected_space() {
+        let (session, dir) = fixture();
+        let fake = Arc::new(Fake { calls: Mutex::new(vec![]), fail_detail: AtomicBool::new(false), partial_page: AtomicBool::new(false), receipts: Mutex::new(vec![]) });
+        let installed = crate::remote::install_test_client(&session.config, &session.credential().unwrap(), Box::new(fake.clone()));
+        let plan = ScheduleSession::load_recent_in_space(&session, false, false, None, Some("other")).unwrap();
+        assert!(plan.view.sources.iter().all(|source| source.complete));
+        assert!(plan.view.targets.is_empty());
+        let calls = fake.calls.lock().unwrap();
+        assert!(calls.iter().any(|(tool, _)| tool == "list_todo"));
+        assert!(!calls.iter().any(|(tool, _)| tool == "get_node_detail" || tool == "get_workitem_brief"));
+        drop(calls); drop(installed); drop(session); std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn missing_or_failed_schedule_config_never_opens_editing() {
         for config in [None, Some(json!({"list":[],"pagination":{"has_more":false}}))] {
             let (session, dir) = fixture();
@@ -3260,7 +3290,7 @@ mod tests {
         assert_eq!(calls[3].1["start_time"], range.start);
         assert_eq!(calls[3].1["end_time"], range.end);
 
-        let plan = ScheduleSession::load_internal_traced(&session, true, Some(range), false, false, None).unwrap();
+        let plan = ScheduleSession::load_internal_traced(&session, true, Some(range), false, false, None, None).unwrap();
         assert!(plan.view.targets.iter().any(|target| target.identity.node == "n1" && target.baseline.start.is_empty() && target.baseline.end.is_empty()));
         let calls = fake.calls.lock().unwrap();
         assert!(calls.iter().any(|(tool, _)| tool == "get_node_detail"));

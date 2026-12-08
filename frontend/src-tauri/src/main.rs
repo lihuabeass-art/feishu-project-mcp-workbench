@@ -77,16 +77,16 @@ fn reset_schedule<T>(
 }
 
 #[tauri::command]
-async fn load_schedule_session(webview: tauri::Webview, include_people: Option<bool>, resume_partial: Option<bool>, on_progress: Option<tauri::ipc::JavaScriptChannelId>) -> Result<fstodo_backend::schedule::LoadResult, UiError> {
+async fn load_schedule_session(webview: tauri::Webview, include_people: Option<bool>, resume_partial: Option<bool>, on_progress: Option<tauri::ipc::JavaScriptChannelId>, space: Option<String>) -> Result<fstodo_backend::schedule::LoadResult, UiError> {
     let on_progress = on_progress.map(|id| id.channel_on(webview));
     blocking(move || {
         let session = open_session()?;
         let observed_at = fstodo_backend::sync::now_ms();
-        let cache_scope = (include_people == Some(true))
+        let cache_scope = (include_people == Some(true) && space.is_none())
             .then(|| fstodo_backend::schedule::people_cache_scope(&session).ok()).flatten();
         let send = |batch| { if let Some(channel) = &on_progress { let _ = channel.send(batch); } };
         let progress: fstodo_backend::schedule::ProgressSink = on_progress.as_ref().map(|_| &send as _);
-        let schedule = fstodo_backend::schedule::ScheduleSession::load_recent_with_progress(&session, include_people == Some(true), resume_partial == Some(true), progress)?;
+        let schedule = fstodo_backend::schedule::ScheduleSession::load_recent_in_space(&session, include_people == Some(true), resume_partial == Some(true), progress, space.as_deref())?;
         let view = schedule.view.clone();
         if let Some(scope) = cache_scope {
             fstodo_backend::schedule::save_cached_people(&session, &scope, &view, observed_at);
@@ -105,14 +105,15 @@ async fn load_schedule_calendar(
     range: fstodo_backend::schedule::Dates,
     scopes: Vec<fstodo_backend::schedule::HistoryScope>,
     cache_people: Option<bool>,
+    space: Option<String>,
 ) -> Result<fstodo_backend::schedule::CalendarResult, UiError> {
     let on_progress = on_progress.map(|id| id.channel_on(webview));
     blocking(move || {
         let session = open_session()?;
         let send = |batch| { if let Some(channel) = &on_progress { let _ = channel.send(batch); } };
         let progress: fstodo_backend::schedule::ProgressSink = on_progress.as_ref().map(|_| &send as _);
-        fstodo_backend::schedule::load_calendar_with_progress(&session, connection.as_deref(), current_user.as_deref(),
-            &range, scopes, cache_people == Some(true), progress)
+        fstodo_backend::schedule::load_calendar_in_space(&session, connection.as_deref(), current_user.as_deref(),
+            &range, scopes, cache_people == Some(true), progress, space.as_deref())
     }).await
 }
 
@@ -167,7 +168,7 @@ async fn load_schedule_people(webview: tauri::Webview, session_id: String, on_pr
             let mut guard = SCHEDULE_SESSION.lock().map_err(|_| BackendError::conflict("排期会话异常，请重新读取"))?;
             let schedule = guard.iter_mut().find(|s| s.view.session_id == session_id)
                 .ok_or_else(|| BackendError::conflict("排期会话已结束，请重新读取"))?;
-            let cacheable = schedule.merge_people(candidate);
+            let cacheable = schedule.merge_people(candidate) && schedule.space.is_none();
             (schedule.view.clone(), cacheable)
         };
         if cacheable {
@@ -536,7 +537,7 @@ async fn set_work_source_enabled(source_id: String, enabled: bool) -> Result<(),
 }
 
 #[tauri::command]
-async fn sync_todos(window: tauri::WebviewWindow, source_id: String, automatic: Option<bool>, source_ids: Option<Vec<String>>, request_id: Option<String>) -> Result<serde_json::Value, UiError> {
+async fn sync_todos(window: tauri::WebviewWindow, source_id: String, automatic: Option<bool>, source_ids: Option<Vec<String>>, request_id: Option<String>, spaces: Option<Vec<String>>) -> Result<serde_json::Value, UiError> {
     blocking(move || {
         let session = open_session()?;
         // UI 只能同步启用的来源，不利用显式 ID 绕过 enabled。
@@ -548,7 +549,7 @@ async fn sync_todos(window: tauri::WebviewWindow, source_id: String, automatic: 
         };
         if let Some(ids) = source_ids {
             let sequence = std::sync::atomic::AtomicU64::new(0);
-            return session.sync_sources_with_progress(&ids, trigger, |mut event| {
+            return session.sync_sources_in_spaces(&ids, trigger, spaces.as_deref().unwrap_or_default(), |mut event| {
                 if let Some(request_id) = &request_id {
                     event["request_id"] = serde_json::json!(request_id);
                     event["sequence"] = serde_json::json!(sequence.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
