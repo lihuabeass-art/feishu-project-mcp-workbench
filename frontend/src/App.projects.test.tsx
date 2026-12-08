@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { renderMyWork } from "./renderMyWork";
 import { discoverSpaces, loadSnapshot, refreshWorkspaceCatalog, saveWorkSource, setWorkSourceEnabled, syncTodos } from "./api";
+import * as scheduleApi from "./scheduleApi";
 import type { CachedItem, CatalogRefresh, Snapshot, SpaceCatalog, SpaceDiscovery, SyncReport } from "./types";
 
 vi.mock("./api", () => ({ desktop: true, discoverSpaces: vi.fn(), loadSnapshot: vi.fn(), refreshWorkspaceCatalog: vi.fn(),
@@ -45,9 +46,93 @@ function report(incremental: boolean): SyncReport {
 }
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
+
+it("切换空间复用缓存，主动刷新才读取当前空间", async () => {
+  localStorage.setItem("fstodo.sync-policy.v1", JSON.stringify({ todo: { failures: 0, nextAt: 0 } }));
+  const initial = snapshot();
+  initial.capabilities!.incremental_sync = true;
+  const items = [initial.items[0], {
+    ...initial.items[1], name: "第二空间待办", source_ids: ["todo"],
+    id: { ...initial.items[1].id, project_key: "other" },
+  }];
+  initial.items = items;
+  initial.total = items.length;
+  initial.sources = [initial.sources[0]];
+  const other: SpaceCatalog = { project_key: "other", name: "另一可访问空间", simple_name: null, projects: [] };
+  vi.mocked(loadSnapshot).mockResolvedValue(initial);
+  vi.mocked(refreshWorkspaceCatalog).mockResolvedValue({ spaces: [...catalog, other], warnings: [] });
+  const request = deferred<SyncReport>();
+  vi.mocked(syncTodos).mockResolvedValueOnce(report(true)).mockReturnValue(request.promise);
+  const scheduleTargets = ["space", "other"].map((project, index) => ({
+    id: project, title: index === 0 ? "第一空间排期" : "第二空间排期", nodeName: "开发",
+    identity: { connection: "mock", project, type: "story", item: String(index), node: "n", scope: "personal" as const, owner: "me" },
+    ownerId: "me", ownerIds: ["me"], sourceIds: [], projectName: project, typeName: "需求", nodeStatus: "doing",
+    dates: { start: "", end: "" }, mine: true,
+  }));
+  const allSchedule: scheduleApi.ScheduleRead = { sessionId: "all-spaces", sources: [], people: [], targets: scheduleTargets,
+    readAt: "", readAtMs: Date.now(), complete: true };
+  const scopedSchedule = deferred<scheduleApi.ScheduleRead>();
+  const schedule = vi.spyOn(scheduleApi, "loadScheduleSession")
+    .mockImplementation(async (options) => options?.space ? scopedSchedule.promise : allSchedule);
+  const user = userEvent.setup();
+  renderMyWork();
+  await screen.findByText("第二空间待办");
+  expect(screen.getByText("需求0")).toBeTruthy();
+  await waitFor(() => expect(syncTodos).toHaveBeenNthCalledWith(1, "*", true, ["todo"]));
+  expect(screen.getByRole("combobox", { name: "空间" }).textContent).toBe("全部空间");
+  await user.click(screen.getByRole("combobox", { name: "空间" }));
+  expect(screen.getByRole("option", { name: "正式研发空间" })).toBeTruthy();
+  await user.click(screen.getByRole("option", { name: "另一可访问空间" }));
+  await user.keyboard("{Escape}");
+  expect(syncTodos).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("需求0")).toBeNull();
+  expect(screen.getByText("第二空间待办")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "立即刷新" }));
+  await waitFor(() => expect(syncTodos).toHaveBeenNthCalledWith(2, "*", false, ["todo"], undefined, ["other"]));
+  expect(screen.getByText("正在读取所选空间的事项…")).toBeTruthy();
+  expect(screen.queryByText("需求0")).toBeNull();
+  expect(screen.getByText("第二空间待办")).toBeTruthy();
+  await act(async () => request.resolve(report(true)));
+  await choose(user, "空间", "全部空间");
+  expect(screen.getByText("需求0")).toBeTruthy();
+  await choose(user, "空间", "另一可访问空间");
+  expect(syncTodos).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("第二空间待办")).toBeTruthy();
+  expect(saveWorkSource).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "事项安排" }));
+  expect((await screen.findByRole("combobox", { name: "筛选空间" })).textContent).toBe("全部空间");
+  expect(await screen.findByText("第一空间排期")).toBeTruthy();
+  expect(schedule).toHaveBeenCalledWith({ includePeople: false });
+  await user.click(screen.getByRole("combobox", { name: "筛选空间" }));
+  expect(screen.getByRole("option", { name: "正式研发空间" })).toBeTruthy();
+  await user.click(screen.getByRole("option", { name: "另一可访问空间" }));
+  expect(schedule).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("第一空间排期")).toBeNull();
+  expect(screen.getByText("第二空间排期")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "重新读取" }));
+  await waitFor(() => expect(schedule).toHaveBeenLastCalledWith({ includePeople: false, space: "other" }));
+  expect(screen.getByText("第二空间排期")).toBeTruthy();
+  await act(async () => scopedSchedule.resolve({ ...allSchedule, sessionId: "other-space", targets: [scheduleTargets[1]] }));
+  await choose(user, "筛选空间", "全部空间");
+  expect(await screen.findByText("第一空间排期")).toBeTruthy();
+  expect(schedule).toHaveBeenCalledTimes(2);
+  const lateSchedule = deferred<scheduleApi.ScheduleRead>();
+  schedule.mockImplementation(async (options) => options?.space ? lateSchedule.promise : allSchedule);
+  await choose(user, "筛选空间", "另一可访问空间");
+  await user.click(screen.getByRole("button", { name: "重新读取" }));
+  await waitFor(() => expect(schedule).toHaveBeenCalledTimes(3));
+  await choose(user, "筛选空间", "全部空间");
+  expect(screen.getByText("第一空间排期")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "重新读取" })).toBeTruthy();
+  await act(async () => lateSchedule.reject({ kind: "timeout", message: "慢读取超时" }));
+  expect(screen.queryByText(/读取事项安排失败/)).toBeNull();
+  expect(screen.getByText("第一空间排期")).toBeTruthy();
+  schedule.mockRestore();
+});
 it.each([true, false])(
   "无需待办直接发现空间，且可从旧凭证状态恢复（凭证：%s）", async (credentialReady) => {
   const initial = snapshot();
@@ -415,7 +500,7 @@ it("同步发现新空间后读取新目录，旧范围的迟到结果不会覆�
   expect(screen.getByText("空间：新空间")).toBeTruthy();
 });
 
-it.each([false, true])("两种模式都只显示有工作的空间与项目（清单模式：%s）", async (compact) => {
+it.each([false, true])("两种模式都显示空间目录，所属项目仍来自工作记录（清单模式：%s）", async (compact) => {
   const data = snapshot();
   data.items = data.items.slice(0, 1);
   data.total = 1;
@@ -430,7 +515,7 @@ it.each([false, true])("两种模式都只显示有工作的空间与项目（�
     await user.click(screen.getByRole("button", { name: "清单筛选" }));
   }
   await user.click(screen.getByRole("combobox", { name: compact ? "清单空间" : "空间" }));
-  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["全部空间", "正式研发空间"]);
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["全部空间", "没有工作的空间", "正式研发空间"]);
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("combobox", { name: compact ? "清单所属项目" : "所属项目" }));
   expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["全部项目", "应用平台"]);

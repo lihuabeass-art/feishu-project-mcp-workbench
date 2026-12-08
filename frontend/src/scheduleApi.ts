@@ -33,7 +33,7 @@ export interface ScheduleRead {
   itemErrors?: Array<{ project: string; type: string; item: string; title?: string; sources: string[]; message: string }>;
 }
 export interface ScheduleHistoryScope { project: string; work_item_type: string; users: string[] }
-export interface ScheduleHistoryRequest { connection?: string; range: ScheduleDates; scopes: ScheduleHistoryScope[]; currentUser?: string; cachePeople?: boolean }
+export interface ScheduleHistoryRequest { connection?: string; range: ScheduleDates; scopes: ScheduleHistoryScope[]; currentUser?: string; cachePeople?: boolean; space?: string }
 export interface ScheduleHistory { people: SchedulePerson[]; targets: ScheduleRecord[]; complete: boolean; connection?: string }
 export interface SchedulePeopleItem { id: CachedItem["id"]; sources: string[] }
 export interface ScheduleWriteTarget { id: string; identity: ScheduleIdentity; dates: ScheduleDates; cancel: boolean }
@@ -193,7 +193,7 @@ function streamRead<Wire, T>(command: string, args: Record<string, unknown> | un
   };
   return Object.assign(run().finally(() => progress.finish()), { progress });
 }
-export const loadScheduleSession = (options?: { includePeople?: boolean; resumePartial?: boolean }, ready?: Promise<void>): ScheduleRequest => {
+export const loadScheduleSession = (options?: { includePeople?: boolean; resumePartial?: boolean; space?: string }, ready?: Promise<void>): ScheduleRequest => {
   return streamRead("load_schedule_session", options, mapWireRead, ready);
 };
 const peopleRequests = new Map<string, ScheduleRequest>();

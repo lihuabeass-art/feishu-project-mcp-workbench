@@ -66,8 +66,9 @@ export const loadSnapshot = async () => {
   return { ...snapshot, type_order: localOrder };
 };
 export const syncTodos = async (sourceId: string, automatic = false, sourceIds?: string[],
-  progress?: { receive: (progress: SyncProgress) => void; signal: AbortSignal }) => {
-  if (!progress) return invoke<SyncReport>("sync_todos", { sourceId, automatic, ...(sourceIds ? { sourceIds } : {}) });
+  progress?: { receive: (progress: SyncProgress) => void; signal: AbortSignal }, spaces?: string[]) => {
+  const args = { sourceId, automatic, ...(sourceIds ? { sourceIds } : {}), ...(spaces?.length ? { spaces } : {}) };
+  if (!progress) return invoke<SyncReport>("sync_todos", args);
   const requestId = crypto.randomUUID();
   let active = true;
   let sequence = 0;
@@ -81,7 +82,7 @@ export const syncTodos = async (sourceId: string, automatic = false, sourceIds?:
   if (progress.signal.aborted) stop();
   try {
     if (progress.signal.aborted) throw new DOMException("同步监听已结束", "AbortError");
-    return await invoke<SyncReport>("sync_todos", { sourceId, automatic, sourceIds, requestId });
+    return await invoke<SyncReport>("sync_todos", { ...args, requestId });
   } finally {
     progress.signal.removeEventListener("abort", stop);
     stop();

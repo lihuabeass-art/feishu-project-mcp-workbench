@@ -105,6 +105,9 @@ function nodeWorkflowNeedsVerification(entry: Entry) {
 export type ScheduleMode = "mine" | "people";
 
 export interface ScheduleSessionController {
+  space?: string;
+  loadedSpace?: string;
+  selectSpace?: (space: string) => void;
   read: ScheduleRead | null;
   pending: Promise<ScheduleRead> | null;
   progressRequest?: ScheduleRequest | null;
@@ -409,6 +412,9 @@ export function SchedulePage({
 }) {
   const initialRead = preloadedSession?.read || null;
   const [epoch, setEpoch] = useState(0);
+  const handledEpoch = useRef(0);
+  const handledSpace = useRef(preloadedSession?.space);
+  const manualRefreshRevision = useRef(0);
   const [read, storeRead] = useState<ScheduleRead | null>(() => initialRead);
   const readRef = useRef(read);
   const setRead = (next: ScheduleRead | null) => {
@@ -522,8 +528,8 @@ export function SchedulePage({
   const [peopleProject, setPeopleProject] = useState("");
   const [mineRelatedProject, setMineRelatedProject] = useState("");
   const [peopleRelatedProject, setPeopleRelatedProject] = useState("");
-  const project = view === "mine" ? mineProject : peopleProject;
-  const setProject = view === "mine" ? setMineProject : setPeopleProject;
+  const project = preloadedSession?.space ?? (view === "mine" ? mineProject : peopleProject);
+  const setProject = preloadedSession?.selectSpace ?? (view === "mine" ? setMineProject : setPeopleProject);
   const relatedProject = view === "mine" ? mineRelatedProject : peopleRelatedProject;
   const setRelatedProject = view === "mine" ? setMineRelatedProject : setPeopleRelatedProject;
   const [person, setPerson] = useState<string[]>([]);
@@ -555,9 +561,9 @@ export function SchedulePage({
   const viewingHistory = windowStart < thisWeek;
   const preloadsEnabled = preloadedSession?.calendarRefreshEnabled !== false;
   const [calendarKey, preloadCalendarKeys, calendarReady] = useMemo((): [string, string[], boolean] => {
-    const request = scheduleHistoryRequest(calendarRead, snapshot, view, { start: windowStart, end: windowEnd });
+    const request = scheduleHistoryRequest(calendarRead, snapshot, view, { start: windowStart, end: windowEnd }, preloadedSession?.loadedSpace || undefined);
     if (!request) return ["", [], false];
-    if (view === "people" && peopleCacheContext && request.connection && request.currentUser) request.cachePeople = true;
+    if (view === "people" && !request.space && peopleCacheContext && request.connection && request.currentUser) request.cachePeople = true;
     const keyForWeek = (offset: number) => {
       const start = addDays(windowStart, offset);
       const end = addDays(windowEnd, offset);
@@ -573,7 +579,7 @@ export function SchedulePage({
       ? [-1, 1, -2, 2].map((step) => keyForWeek(step * viewDays)).filter(Boolean)
       : [];
     return [visibleKey, neighbors, scopeReady];
-  }, [calendarRead, snapshot, view, calendarContext, peopleCacheContext, windowStart, windowEnd, viewDays, preloadsEnabled]);
+  }, [calendarRead, snapshot, view, calendarContext, peopleCacheContext, windowStart, windowEnd, viewDays, preloadsEnabled, preloadedSession?.loadedSpace]);
   const defectWorkflowInteraction = Boolean(defectWorkflowLoading || defectWorkflow?.editing || defectWorkflow?.busy || defectWorkflow?.uncertain);
   const workflowInteraction = !!directWorkflow || workflowEditorOpen || workflowLoading || defectWorkflowInteraction || viewSettingsOpen;
   const dirty = entries.some(scheduleChanged);
@@ -688,6 +694,13 @@ export function SchedulePage({
 
   useEffect(() => {
     if (waitingForSnapshot) return;
+    const manualReload = handledEpoch.current !== epoch;
+    handledEpoch.current = epoch;
+    if (handledSpace.current !== preloadedSession?.space) {
+      handledSpace.current = preloadedSession?.space;
+      manualRefreshRevision.current += 1;
+      setManualRefreshing(false);
+    }
     let active = true;
     if (!preloadedSession?.read) setSelected("");
     setHoveredTarget(undefined);
@@ -700,7 +713,7 @@ export function SchedulePage({
     setPeopleLoading(false);
 
     if (preloadedSession) {
-      if (epoch === 0 && preloadedSession.read) {
+      if (!manualReload && preloadedSession.read) {
         currentSessionIdRef.current = preloadedSession.read.sessionId;
         setRead(preloadedSession.read);
         setEntries(preloadedSession.read.targets.map(createScheduleEntry));
@@ -721,7 +734,7 @@ export function SchedulePage({
       const forceReset = forceResetRef.current;
       forceResetRef.current = false;
       const request =
-        epoch === 0 && preloadedSession.pending
+        !forceReset && preloadedSession.pending
           ? preloadedSession.pending
           : preloadedSession.reload(
               forceReset
@@ -777,7 +790,7 @@ export function SchedulePage({
       peopleLoadingRef.current = false;
       void closeScheduleSession(request).catch(() => {});
     };
-  }, [epoch, waitingForSnapshot]);
+  }, [epoch, waitingForSnapshot, preloadedSession?.space]);
 
   const triggerLoadPeople = (currentRead: ScheduleRead) => {
     if (currentRead.peopleLoaded !== false || peopleLoadingRef.current) return;
@@ -2132,7 +2145,9 @@ export function SchedulePage({
     ]);
     const peopleReadComplete = read?.complete && read.peopleLoaded !== false;
     const project = restoring && peopleReadComplete && settings.project && !projects.has(settings.project) ? "" : settings.project;
-    setPeopleProject(project);
+    if (preloadedSession?.selectSpace) {
+      if (!restoring) requestReload(() => preloadedSession.selectSpace?.(project));
+    } else setPeopleProject(project);
     // 清单目录只覆盖已读取的类型，不能用缺少候选推断某个排期项目已删除。
     let related = settings.relatedProject;
     if (restoring && related && related !== missingProject && related !== unreadRelatedProject) {
@@ -2156,8 +2171,10 @@ export function SchedulePage({
       return;
     }
     setManualRefreshing(true);
+    const revision = ++manualRefreshRevision.current;
     setError("");
-    const calendarRequest = retryCalendar(afterWorkflow);
+    const calendarRequest = preloadedSession?.selectSpace && project !== (preloadedSession.loadedSpace || "")
+      ? undefined : retryCalendar(afterWorkflow);
     if (preloadedSession?.read && (afterWorkflow || (preloadedSession.consumeCandidate && !dirty && !uncertain))) {
       // 候选读取保留当前编辑会话；由控制器按最新交互状态决定是否采用。
       const includePeople = viewModeRef.current === "people";
@@ -2165,9 +2182,11 @@ export function SchedulePage({
       const pendingPeople = includePeople && peopleRequest?.sessionId === preloadedSession.read.sessionId ? peopleRequest.promise : null;
       const reload = () => preloadedSession.reload({ includePeople, ...(afterWorkflow ? { afterWorkflow: true } : {}) });
       const scheduleRequest = (afterWorkflow && pendingPeople ? pendingPeople.then(reload) : pendingPeople ?? reload())
-        .catch((failure: unknown) => setError(`读取事项安排失败：${readFailureMessage(asError(failure).kind)}`));
+        .catch((failure: unknown) => {
+          if (manualRefreshRevision.current === revision) setError(`读取事项安排失败：${readFailureMessage(asError(failure).kind)}`);
+        });
       void Promise.allSettled([calendarRequest, scheduleRequest])
-        .finally(() => setManualRefreshing(false));
+        .finally(() => { if (manualRefreshRevision.current === revision) setManualRefreshing(false); });
     } else {
       if (!read) forceResetRef.current = true;
       setEpoch((value) => value + 1);
@@ -2390,11 +2409,23 @@ export function SchedulePage({
                     ariaLabel="筛选空间"
                     value={project}
                     onChange={(value) => {
-                      setProject(value);
-                      setRelatedProject("");
+                      const change = () => {
+                        setProject(value);
+                        if (preloadedSession?.selectSpace) {
+                          setMineRelatedProject("");
+                          setPeopleRelatedProject("");
+                          setPerson([]);
+                        } else setRelatedProject("");
+                      };
+                      if (preloadedSession?.selectSpace) requestReload(change);
+                      else change();
                     }}
                     options={options(
-                      filterEntries.map((item) => [item.identity.project, projectLabel(item)]),
+                      [
+                        ...filterEntries.map((item): [string, string] => [item.identity.project, projectLabel(item)]),
+                        ...(snapshot?.workspace_catalog || []).map((space): [string, string] =>
+                          [space.project_key, space.name || space.simple_name || space.project_key]),
+                      ],
                       "全部空间",
                     )}
                   />

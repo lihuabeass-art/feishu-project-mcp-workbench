@@ -11,6 +11,7 @@ export function scheduleHistoryRequest(
   snapshot: Snapshot | null | undefined,
   view: "mine" | "people",
   range: ScheduleDates,
+  space?: string,
 ): ScheduleHistoryRequest | null {
   if (snapshot?.credential_ready === false) return null;
   const currentUser = read?.currentUserId || undefined;
@@ -19,7 +20,7 @@ export function scheduleHistoryRequest(
   const types = new Map<string, Set<string>>();
   const users = new Map<string, Set<string>>();
   const addType = (project: string | null | undefined, type: string | null | undefined) => {
-    if (!project || !type) return;
+    if (!project || !type || (space && space !== project)) return;
     if (!types.has(project)) types.set(project, new Set());
     types.get(project)!.add(type);
   };
@@ -55,7 +56,7 @@ export function scheduleHistoryRequest(
     const members = [...users.get(project) || []].filter((id) => id !== currentUser).sort();
     return [...types.get(project)!].sort().map((type) => ({ project, work_item_type: type, users: members }));
   });
-  return { connection, range, scopes, currentUser };
+  return { connection, range, scopes, currentUser, ...(space ? { space } : {}) };
 }
 
 type HistoryPage = {

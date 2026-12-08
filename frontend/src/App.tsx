@@ -116,6 +116,7 @@ import {
   nextSyncPolicy,
   retryFailedPolicies,
   saveSyncPolicies,
+  SYNC_INTERVAL,
 } from "./syncPolicy";
 
 type View = "work" | "sources" | "schedule" | "settings";
@@ -318,7 +319,7 @@ function Workspace() {
   const scheduleInteractionRevision = useRef(0);
   const schedulePeopleChecking = useRef("");
   const [scheduleCandidate, setScheduleCandidate] = useState<ScheduleRead | null>(null);
-  const scheduleCandidateRef = useRef<{ read: ScheduleRead; revision: number; includePeople: boolean; sourceSignature: string } | null>(null);
+  const scheduleCandidateRef = useRef<{ read: ScheduleRead; space: string; revision: number; includePeople: boolean; sourceSignature: string } | null>(null);
   const [scheduleExit, setScheduleExit] = useState<{ action?: () => void; defectBusy?: boolean } | null>(null);
   const scheduleExitScrollRef = useScrollIsolation();
   const updateScheduleGuard = useCallback((guard: typeof scheduleGuard) => { scheduleGuardRef.current = guard; setScheduleGuard(guard); }, []);
@@ -481,13 +482,22 @@ function Workspace() {
   const typeNamesRevision = useRef(0);
   const typeOrderRevision = useRef(0);
   const [credentialRevision, setCredentialRevision] = useState(0);
+  const [scheduleSpace, setScheduleSpace] = useState("");
+  const directorySchedule = Boolean(data?.capabilities?.workspace_catalog);
+  const scheduleSpaceRef = useRef(scheduleSpace);
+  scheduleSpaceRef.current = scheduleSpace;
   const [preloadedSchedule, setPreloadedSchedule] = useState<ScheduleRead | null>(null);
   const [scheduleRefreshing, setScheduleRefreshing] = useState(false);
   const [scheduleChecks, setScheduleChecks] = useState<{ connectionKey: string; mine: ScheduleCheck; people: ScheduleCheck }>();
+  const parkedSchedules = useRef(new Map<string, {
+    read: ScheduleRead; fingerprint: string; sourceSignature?: string; connectionKey: string;
+  }>());
   const scheduleSessionRef = useRef<{
     fingerprint: string;
     connectionKey: string;
     pending: Promise<ScheduleRead> | null;
+    pendingSpace?: string;
+    readSpace?: string;
     includePeople?: boolean;
     sourceSignature?: string;
     read: ScheduleRead | null;
@@ -517,6 +527,30 @@ function Workspace() {
       : "";
   const scheduleConnectionKeyRef = useRef(scheduleConnectionKey);
   scheduleConnectionKeyRef.current = scheduleConnectionKey;
+  const closeParkedSchedules = useCallback(() => {
+    for (const { read } of parkedSchedules.current.values()) void closeScheduleSession(Promise.resolve(read)).catch(() => {});
+    parkedSchedules.current.clear();
+  }, []);
+  useEffect(() => closeParkedSchedules(), [scheduleConnectionKey, closeParkedSchedules]);
+  const parkSchedule = useCallback((slot: typeof scheduleSessionRef.current) => {
+    const { read, connectionKey, fingerprint, sourceSignature, readSpace = "" } = slot;
+    if (!read) return;
+    if (!connectionKey || connectionKey !== scheduleConnectionKeyRef.current || read.accountError) {
+      void closeScheduleSession(Promise.resolve(read)).catch(() => {});
+      return;
+    }
+    const saved = parkedSchedules.current;
+    const previous = saved.get(readSpace)?.read;
+    if (previous && previous.sessionId !== read.sessionId) void closeScheduleSession(Promise.resolve(previous)).catch(() => {});
+    saved.delete(readSpace);
+    saved.set(readSpace, { read, connectionKey, fingerprint, sourceSignature });
+    if (saved.size > 8) {
+      const oldest = [...saved.keys()].find((key) => key !== "")!;
+      const evicted = saved.get(oldest)!;
+      saved.delete(oldest);
+      void closeScheduleSession(Promise.resolve(evicted.read)).catch(() => {});
+    }
+  }, []);
   const markScheduleItemsChanged = (context: string, ids: CachedItem["id"][]) => {
     if (!context || context !== scheduleConnectionKeyRef.current || !ids.length) return;
     const revision = ++scheduleItemChangeRevision.current;
@@ -557,10 +591,12 @@ function Workspace() {
     (
       options: { includePeople: boolean; forceReset?: boolean; resumePartial?: boolean },
     ): Promise<ScheduleRead> => {
+      const space = scheduleSpaceRef.current;
+      const scope = space ? { space } : {};
       if (options.forceReset && !scheduleSessionRef.current.read) {
-        return loadScheduleSession({ includePeople: options.includePeople }, resetScheduleSession({ force: true }));
+        return loadScheduleSession({ includePeople: options.includePeople, ...scope }, resetScheduleSession({ force: true }));
       }
-      return loadScheduleSession({ includePeople: options.includePeople, ...(options.resumePartial ? { resumePartial: true } : {}) });
+      return loadScheduleSession({ includePeople: options.includePeople, ...scope, ...(options.resumePartial ? { resumePartial: true } : {}) });
     },
     [],
   );
@@ -572,7 +608,9 @@ function Workspace() {
     ): Promise<ScheduleRead> => {
       // 写后刷新只复用包含本次流程成功版本的读取，写前旧请求结束后自行释放。
       const current = scheduleSessionRef.current;
+      const space = scheduleSpaceRef.current;
       if (current.pending && current.connectionKey === connectionKey &&
+        (!current.pendingSpace || current.pendingSpace === space) &&
         (!options.afterWorkflow || current.fingerprint === fingerprint)) {
         if (!options.includePeople || current.includePeople) return current.pending;
         return current.pending.catch(() => {}).then(() => {
@@ -597,6 +635,8 @@ function Workspace() {
         fingerprint,
         connectionKey,
         pending: req,
+        pendingSpace: space,
+        readSpace: current.readSpace,
         includePeople: options.includePeople,
         sourceSignature: previousRead ? current.sourceSignature : sourceSignature,
         read: previousRead,
@@ -637,14 +677,16 @@ function Workspace() {
           }
           const next = patchScheduleData(previousRead, res);
           if (previousRead && viewRef.current === "schedule") {
-            scheduleCandidateRef.current = { read: next, revision: interactionRevision, includePeople: options.includePeople, sourceSignature };
+            scheduleCandidateRef.current = { read: next, space, revision: interactionRevision, includePeople: options.includePeople, sourceSignature };
             setScheduleCandidate(next);
             return previousRead;
           }
           scheduleSessionRef.current.read = next;
+          scheduleSessionRef.current.readSpace = space;
           scheduleSessionRef.current.sourceSignature = sourceSignature;
           if (previousSession && previousSession.sessionId !== res.sessionId) {
-            void closeScheduleSession(Promise.resolve(previousSession)).catch(() => {});
+            if (previousRead && (current.readSpace || "") !== space) parkSchedule(current);
+            else void closeScheduleSession(Promise.resolve(previousSession)).catch(() => {});
           }
           if (complete) confirmScheduleCheck(res, options.includePeople);
           setPreloadedSchedule(next);
@@ -663,7 +705,7 @@ function Workspace() {
         },
       );
     },
-    [openOrRecoverScheduleSession, confirmScheduleCheck, recordScheduleCheck],
+    [openOrRecoverScheduleSession, confirmScheduleCheck, recordScheduleCheck, parkSchedule],
   );
   useEffect(() => {
     if (!schedulePreloadFingerprint) {
@@ -715,7 +757,7 @@ function Workspace() {
     scheduleFreshUntil,
   );
   const teamRead = scheduleSessionRef.current.connectionKey === scheduleConnectionKey ? scheduleSessionRef.current.read : null;
-  const peopleItemsReady = scheduleMode === "people" && scheduleSessionRef.current.sourceSignature === scheduleSourcesSignature && teamRead?.peopleLoaded === true &&
+  const peopleItemsReady = !scheduleSpace && scheduleMode === "people" && scheduleSessionRef.current.sourceSignature === scheduleSourcesSignature && teamRead?.peopleLoaded === true &&
     !!teamRead.connection && !!teamRead.currentUserId && !teamRead.accountError;
   useScheduleRevalidation(view === "schedule" && schedulePreloadFingerprint && !peopleItemsReady ? scheduleMode : "", scheduleDueAt, scheduleFreshUntil, () => {
     const guard = scheduleGuardRef.current;
@@ -738,15 +780,24 @@ function Workspace() {
         (scheduleSessionRef.current.read ? Promise.resolve(scheduleSessionRef.current.read) : null);
       scheduleSessionRef.current = { fingerprint: "", connectionKey: "", pending: null, read: null };
       if (prev) void closeScheduleSession(prev).catch(() => {});
+      closeParkedSchedules();
     },
-    [],
+    [closeParkedSchedules],
   );
   const updateScheduleRead = useCallback((next: ScheduleRead) => {
-    if (scheduleSessionRef.current.read?.sessionId !== next.sessionId) return;
+    const previous = scheduleSessionRef.current.read;
+    if (previous?.sessionId !== next.sessionId) return;
+    const priorResults = new Map(previous.targets.map(({ id, result, dates }) => [id, { result, dates }]));
+    if (next.targets.some(({ id, result, dates }) => result === "accepted" &&
+      (priorResults.get(id)?.result !== result || priorResults.get(id)?.dates?.start !== dates?.start ||
+        priorResults.get(id)?.dates?.end !== dates?.end))) {
+      for (const entry of parkedSchedules.current.values()) entry.fingerprint = "";
+    }
     scheduleSessionRef.current.read = next;
     setPreloadedSchedule(next);
   }, []);
   const invalidateScheduleSession = useCallback(() => {
+    closeParkedSchedules();
     if (scheduleCandidateRef.current) void closeScheduleSession(Promise.resolve(scheduleCandidateRef.current.read)).catch(() => {});
     scheduleCandidateRef.current = null;
     setScheduleCandidate(null);
@@ -764,7 +815,7 @@ function Workspace() {
     } else {
       void resetScheduleSession({ force: true }).catch(() => {});
     }
-  }, []);
+  }, [closeParkedSchedules]);
   const reloadScheduleSession = useCallback(
     (options?: { includePeople?: boolean; forceReset?: boolean; afterWorkflow?: boolean }) =>
       beginScheduleLoad(scheduleFingerprintRef.current, scheduleConnectionKeyRef.current, {
@@ -774,6 +825,49 @@ function Workspace() {
       }),
     [beginScheduleLoad],
   );
+  const selectScheduleSpace = useCallback((space: string) => {
+    if (space === scheduleSpaceRef.current) return;
+    const current = scheduleSessionRef.current;
+    const connectionKey = scheduleConnectionKeyRef.current;
+    if (scheduleCandidateRef.current) {
+      void closeScheduleSession(Promise.resolve(scheduleCandidateRef.current.read)).catch(() => {});
+      scheduleCandidateRef.current = null;
+      setScheduleCandidate(null);
+    }
+    const covered = current.connectionKey === connectionKey &&
+      (current.read ? !current.readSpace || current.readSpace === space : current.pending && (!current.pendingSpace || current.pendingSpace === space));
+    if (covered) {
+      if (current.pending && current.pendingSpace && current.pendingSpace !== space) {
+        current.pending = null;
+        setScheduleRefreshing(false);
+      }
+    } else {
+      parkSchedule(current);
+      const saved = parkedSchedules.current;
+      const cachedSpace = saved.has(space) ? space : "";
+      const cached = saved.get(cachedSpace);
+      saved.delete(cachedSpace);
+      if (cached && cached.connectionKey !== connectionKey) void closeScheduleSession(Promise.resolve(cached.read)).catch(() => {});
+      const reusable = cached?.connectionKey === connectionKey ? cached : undefined;
+      scheduleSessionRef.current = {
+        connectionKey,
+        fingerprint: reusable?.fingerprint || "",
+        pending: null,
+        read: reusable?.read || null,
+        readSpace: reusable ? cachedSpace : space,
+        sourceSignature: reusable?.sourceSignature,
+      };
+      setPreloadedSchedule(reusable?.read || null);
+      setScheduleRefreshing(false);
+      const checkedAt = reusable?.fingerprint === scheduleFingerprintRef.current &&
+        isCompleteScheduleRead(reusable.read) ? reusable.read.readAtMs : undefined;
+      setScheduleChecks(checkedAt === undefined ? undefined : {
+        connectionKey, mine: { checkedAt }, people: reusable?.read.peopleLoaded === true ? { checkedAt } : {},
+      });
+    }
+    scheduleSpaceRef.current = space;
+    setScheduleSpace(space);
+  }, [parkSchedule]);
   const scheduleController = useMemo<ScheduleSessionController>(
     () => ({
       get read() {
@@ -785,6 +879,9 @@ function Workspace() {
       progressRequest: scheduleSessionRef.current.fingerprint === scheduleFingerprintRef.current ? scheduleSessionRef.current.pending : null,
       partial: currentScheduleCheck?.fingerprint === schedulePreloadFingerprint ? currentScheduleCheck?.partial : undefined,
       refreshing: scheduleRefreshing,
+      space: directorySchedule ? scheduleSpace : undefined,
+      loadedSpace: scheduleSessionRef.current.readSpace,
+      selectSpace: directorySchedule ? selectScheduleSpace : undefined,
       refreshError: currentScheduleCheck?.error,
       checkedAt: currentScheduleCheck?.checkedAt,
       calendarRefreshEnabled: Boolean(schedulePreloadFingerprint) && !contextOperation,
@@ -815,14 +912,18 @@ function Workspace() {
           }
           return false;
         }
-        const previous = scheduleSessionRef.current.read;
+        const previous = scheduleSessionRef.current;
+        if (previous.read && previous.read.sessionId !== next.sessionId) {
+          if ((previous.readSpace || "") !== candidate.space) parkSchedule(previous);
+          else void closeScheduleSession(Promise.resolve(previous.read)).catch(() => {});
+        }
         scheduleSessionRef.current.read = next;
+        scheduleSessionRef.current.readSpace = candidate.space;
         scheduleSessionRef.current.sourceSignature = candidate.sourceSignature;
         if (isCompleteScheduleRead(next) && (!candidate.includePeople || next.peopleLoaded !== false)) {
           confirmScheduleCheck(next, candidate.includePeople);
         }
         setPreloadedSchedule(next);
-        if (previous && previous.sessionId !== next.sessionId) void closeScheduleSession(Promise.resolve(previous)).catch(() => {});
         return true;
       },
       onInteraction: () => { scheduleInteractionRevision.current += 1; },
@@ -834,7 +935,8 @@ function Workspace() {
       reload: reloadScheduleSession,
     }),
     [preloadedSchedule, scheduleCandidate, scheduleRefreshing, currentScheduleCheck, schedulePreloadFingerprint,
-      contextOperation, peopleItemsReady, confirmScheduleCheck, recordScheduleCheck, updateScheduleRead, reloadScheduleSession, updateScheduleGuard],
+      contextOperation, peopleItemsReady, confirmScheduleCheck, recordScheduleCheck, updateScheduleRead, reloadScheduleSession, updateScheduleGuard,
+      directorySchedule, scheduleSpace, selectScheduleSpace, parkSchedule],
   );
   useEffect(() => {
     if (view !== "schedule" && scheduleCandidate) scheduleController.consumeCandidate?.(scheduleCandidate, true);
@@ -870,6 +972,8 @@ function Workspace() {
   const manualSync = useRef<ManualSync | null>(null);
   const incremental = !!data?.capabilities?.incremental_sync;
   const enabledIds = data?.sources.filter((s) => s.enabled && s.executable).map((s) => s.id) || [];
+  const automaticIds = enabledIds.filter((id) => !filters.space.length || !data?.capabilities?.workspace_catalog ||
+    data.sources.find((source) => source.id === id)?.kind !== "personal_todo");
   const policy = Object.hasOwn(policies, sourceId)
     ? policies[sourceId]
     : fallbackPolicy;
@@ -1109,12 +1213,12 @@ function Workspace() {
     desktop &&
     (compact || view !== "schedule") &&
     !!data?.credential_ready &&
-    !!data?.sources.some((s) => (incremental || s.id === sourceId || (sourceId === "*" && data.capabilities?.source_queries)) && s.executable) &&
+    automaticIds.some((id) => incremental || id === sourceId || (sourceId === "*" && data.capabilities?.source_queries)) &&
     !loading;
   useEffect(() => {
     if (!automaticReady || contextOperation || syncBusy) return;
     const ready = incremental
-      ? enabledIds.map((id) => policies[id] || fallbackPolicy)
+      ? automaticIds.map((id) => policies[id] || fallbackPolicy)
       : [policy];
     if (!ready.length) return;
     const nextAt = Math.min(...ready.map((p) => p.nextAt));
@@ -1124,7 +1228,7 @@ function Workspace() {
       Math.max(0, nextAt - Date.now()),
     );
     return () => window.clearTimeout(timer);
-  }, [automaticReady, contextOperation, syncBusy, policy, sourceId, policies, data, incremental]);
+  }, [automaticReady, contextOperation, syncBusy, policy, sourceId, policies, data, incremental, filters.space.length]);
   useEffect(() => {
     if (!automaticReady) return;
     const retry = () => {
@@ -1242,7 +1346,9 @@ function Workspace() {
     }
   }
 
-  async function run(action: "sync" | "check", automatic = false, requestedIds?: string[], afterWrite = false): Promise<AppError | null | undefined> {
+  const scopedSyncInFlight = useRef(false);
+  const checkedFullWork = useRef<{ scope: string; sources: Map<string, number> } | undefined>(undefined);
+  async function run(action: "sync" | "check", automatic = false, requestedIds?: string[], afterWrite = false, spaces?: string[]): Promise<AppError | null | undefined> {
     if (automatic && !compactRef.current && viewRef.current === "schedule") return;
     const ids = requestedIds || (incremental
       ? sourceId === "*" ? enabledIds : enabledIds.filter((id) => id === sourceId)
@@ -1251,7 +1357,8 @@ function Workspace() {
       if (!automatic && !afterWrite) {
         refreshCatalogAfterSync.current = true;
         registerManualSync(ids);
-        ids.filter((id) => manualSync.current!.remaining.has(id) && !activeSyncIds.current.includes(id))
+        ids.filter((id) => manualSync.current!.remaining.has(id) &&
+            (scopedSyncInFlight.current || !activeSyncIds.current.includes(id)))
           .forEach((id) => pendingManual.current.add(id));
       }
       return;
@@ -1264,6 +1371,7 @@ function Workspace() {
     }
     if (action === "sync") {
       syncRef.current = true;
+      scopedSyncInFlight.current = Boolean(spaces?.length);
       activeSyncIds.current = ids;
       setSyncBusy(true);
     } else {
@@ -1286,6 +1394,7 @@ function Workspace() {
     const progressAbort = new AbortController();
     if (workflowInFlightAtStart) progressAbort.abort();
     const patchContext = data && syncConfiguration(data);
+    const fullWorkScope = JSON.stringify([patchContext, scheduleSourcesSignature]);
     if (action === "sync") activeSyncConfiguration.current = patchContext || null;
     if (action === "sync") syncProgressAbort.current = progressAbort;
     const applyPatch = (report: Pick<import("./types").SyncReport, "patch" | "total" | "runs" | "last_success">) => {
@@ -1317,7 +1426,7 @@ function Workspace() {
     };
     try {
       if (action === "sync") {
-        const report = afterWrite ? await syncTodos("*", false, ids) : incremental
+        const report = spaces?.length ? await syncTodos("*", false, ids, undefined, spaces) : afterWrite ? await syncTodos("*", false, ids) : incremental
           ? data?.capabilities?.progressive_sync && !workflowInFlightAtStart
             ? await syncTodos("*", automatic, ids, { receive: applyPatch, signal: progressAbort.signal })
             : await syncTodos("*", automatic, ids)
@@ -1381,11 +1490,20 @@ function Workspace() {
             outcomes.set(id, outcome);
           }
           if (!outcomes.get(id) && cacheReadFailure) outcomes.set(id, cacheReadFailure);
-          updatePolicy(outcomes.get(id)?.kind, id);
+          if (!spaces?.length) updatePolicy(outcomes.get(id)?.kind, id);
+        }
+        if (!spaces?.length && patchContext) {
+          if (checkedFullWork.current?.scope !== fullWorkScope) {
+            checkedFullWork.current = { scope: fullWorkScope, sources: new Map() };
+          }
+          for (const [id, outcome] of outcomes) {
+            if (!outcome) checkedFullWork.current.sources.set(id, Date.now());
+          }
         }
         const manual = manualSync.current;
         let joinedManual = false;
         for (const [id, outcome] of outcomes) {
+          if (spaces?.length) continue;
           if (!outcome) {
             syncFailures.current.delete(id);
           } else {
@@ -1418,8 +1536,8 @@ function Workspace() {
           }
           manualSync.current = null;
         }
-        publishSyncFailures();
-        setSourceReadFailures((current) => {
+        if (!spaces?.length) publishSyncFailures();
+        if (!spaces?.length) setSourceReadFailures((current) => {
           const next = { ...current };
           for (const [id, outcome] of outcomes) {
             if (outcome) next[id] = outcome.kind;
@@ -1427,10 +1545,11 @@ function Workspace() {
           }
           return next;
         });
-        typeNames.afterSync([...outcomes].filter(([, outcome]) => !outcome).map(([id]) => id));
+        if (!spaces?.length) typeNames.afterSync([...outcomes].filter(([, outcome]) => !outcome).map(([id]) => id));
       }
       if (action === "sync") {
         syncRef.current = false;
+        scopedSyncInFlight.current = false;
         activeSyncIds.current = [];
         setSyncBusy(false);
         queueMicrotask(() => drainPostWrite.current());
@@ -1496,7 +1615,7 @@ function Workspace() {
     });
   };
   autoRunRef.current = () => {
-    const due = enabledIds.filter((id) => {
+    const due = automaticIds.filter((id) => {
       const p = policies[id] || fallbackPolicy;
       return p.nextAt <= Date.now();
     });
@@ -1776,7 +1895,56 @@ function Workspace() {
       : typePreference(preferences, key).enabled,
   );
   const catalog = data?.workspace_catalog || [];
-  const facets = workFilterOptions(items, catalog, filters);
+  const personalSpaceFilter = Boolean(data?.capabilities?.workspace_catalog &&
+    (sourceId === "*" || data.sources.some((entry) => entry.id === sourceId && entry.kind === "personal_todo")));
+  const facets = workFilterOptions(items, catalog, filters, personalSpaceFilter);
+  const spaceSyncIds = enabledIds.filter((id) => {
+    const entry = data?.sources.find((source) => source.id === id);
+    return (sourceId === "*" || id === sourceId) && (!entry?.project_key || filters.space.includes(entry.project_key));
+  });
+  const spaceSyncKey = desktop && personalSpaceFilter && data?.credential_ready && view === "work" && filters.space.length && spaceSyncIds.length
+    ? JSON.stringify([syncConfiguration(data), scheduleSourcesSignature, spaceSyncIds, [...filters.space].sort()]) : "";
+  const [spaceSync, setSpaceSync] = useState<{ key: string; error?: string; pending: boolean }>();
+  const checkedWorkSpaces = useRef(new Map<string, number>());
+  const fullWork = checkedFullWork.current;
+  const fullWorkCheckedAt = spaceSyncIds.length > 0 && data &&
+    fullWork?.scope === JSON.stringify([syncConfiguration(data), scheduleSourcesSignature])
+    ? Math.min(...spaceSyncIds.map((id) => fullWork.sources.get(id) ?? 0)) : 0;
+  const workSpaceFreshUntil = Math.max(fullWorkCheckedAt, checkedWorkSpaces.current.get(spaceSyncKey) ?? 0) + SYNC_INTERVAL;
+  const freshWorkSpace = Date.now() < workSpaceFreshUntil;
+  const loadWorkSpace = () => {
+    if (!spaceSyncKey || syncRef.current || workspaceActionBlocked("sync", currentActivity())) return;
+    const key = spaceSyncKey;
+    setSpaceSync({ key, pending: true });
+    void run("sync", true, spaceSyncIds, false, filters.space).then((failure) => {
+      if (!failure) {
+        const checked = checkedWorkSpaces.current;
+        checked.delete(key);
+        checked.set(key, Date.now());
+        if (checked.size > 32) checked.delete(checked.keys().next().value!);
+      }
+      setSpaceSync((current) => current?.key === key ? { key, pending: false,
+        error: failure ? readFailureMessage(failure.kind) : undefined } : current);
+    });
+  };
+  useEffect(() => {
+    if (!spaceSyncKey) {
+      if (spaceSync && !spaceSync.pending) setSpaceSync(undefined);
+      return;
+    }
+    if (syncBusy || contextOperation || (spaceSync?.key === spaceSyncKey && spaceSync.error)) return;
+    if (!freshWorkSpace) {
+      loadWorkSpace();
+      return;
+    }
+    const timer = window.setTimeout(loadWorkSpace, Math.max(0, workSpaceFreshUntil - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [spaceSyncKey, syncBusy, contextOperation, spaceSync, freshWorkSpace, workSpaceFreshUntil]);
+  const spaceLoading = Boolean(spaceSyncKey && (spaceSync?.key === spaceSyncKey ? spaceSync.pending : !freshWorkSpace));
+  const spaceReadError = spaceSyncKey && spaceSync?.key === spaceSyncKey && spaceSync.error;
+  const spaceReadFeedback = spaceReadError ? <div className="hint" role="status">
+    所选空间的事项读取未完成。{spaceReadError} <button className="secondary" onClick={loadWorkSpace}>重试</button>
+  </div> : null;
   const hasFilters = workFilterCount({ ...filters, type: [] }, facets.state.applicable) > 0;
   const sidebarReorder = useTypeReorder({
     keys: types,
@@ -1971,9 +2139,13 @@ function Workspace() {
         selectedKey={selectedKey}
         select={setSelectedKey}
         detail={selected ? detailFor(selected, true) : null}
-        alerts={hasAlerts ? alerts : null}
+        alerts={hasAlerts || spaceLoading || spaceReadFeedback ? <>
+          {hasAlerts && alerts}
+          {spaceLoading && <p className="hint" role="status">正在读取所选空间的事项…</p>}
+          {spaceReadFeedback}
+        </> : null}
         lastSync={data?.last_success?.finished_at_ms}
-        refresh={{ run: () => void run("sync"), disabled: syncDisabled, syncing: syncBusy }}
+        refresh={{ run: () => spaceSyncKey ? loadWorkSpace() : void run("sync"), disabled: syncDisabled, syncing: syncBusy }}
         pinned={displayMode.pinned}
         pin={displayMode.pin}
         expand={() => {
@@ -2139,7 +2311,7 @@ function Workspace() {
             snapshot={data}
             waitingForSnapshot={desktop && loading && !data}
             calendarContext={scheduleConnectionKey}
-            peopleCacheContext={scheduleConnectionKey ? JSON.stringify([scheduleConnectionKey, scheduleSourcesSignature]) : ""}
+            peopleCacheContext={scheduleConnectionKey && !scheduleSessionRef.current.readSpace ? JSON.stringify([scheduleConnectionKey, scheduleSourcesSignature]) : ""}
             calendarCache={scheduleCalendarCache}
             viewMode={scheduleMode}
             onViewModeChange={setScheduleMode}
@@ -2203,7 +2375,7 @@ function Workspace() {
                   <button
                     className="secondary"
                     disabled={syncDisabled}
-                    onClick={() => void run("sync")}
+                    onClick={() => spaceSyncKey ? loadWorkSpace() : void run("sync")}
                   >
                     <RefreshCw
                       size={16}
@@ -2239,11 +2411,22 @@ function Workspace() {
                     nodeFilterHint={nodeFilterHint} onChange={(next) => { setPendingType(null); setFilters(next); }}
                     schemeMenu={<FilterSchemeMenu controller={filterSchemes} onNotice={(text) => setNotice({ tone: "success", text })} />} />
                   {catalogWarning && <p className="hint" role="status">{catalogWarning}</p>}
+                  {spaceLoading && filtered.length > 0 && <p className="hint" role="status">正在读取所选空间的事项…</p>}
+                  {spaceReadFeedback}
                 </div>
                 {loading && !data ? (
                   <div className="empty-state">
                     <LoaderCircle className="spin" size={29} />
                     <h2>正在读取本地工作</h2>
+                  </div>
+                ) : spaceLoading && !filtered.length ? (
+                  <div className="empty-state" role="status">
+                    <LoaderCircle className="spin" size={29} />
+                    <h2>正在读取所选空间的事项…</h2>
+                  </div>
+                ) : spaceSyncKey && !filtered.length ? (
+                  <div className="empty-state">
+                    <h2>{spaceReadError ? "所选空间的工作清单尚未完整读取" : "所选范围内暂无事项"}</h2>
                   </div>
                 ) : filtered.length ? (
                   <div className="item-list">
