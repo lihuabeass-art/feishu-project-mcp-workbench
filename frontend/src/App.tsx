@@ -1949,8 +1949,10 @@ function Workspace() {
   }, [spaceSyncKey, syncBusy, contextOperation, spaceSync, freshWorkSpace, workSpaceFreshUntil]);
   const spaceLoading = Boolean(spaceSyncKey && (spaceSync?.key === spaceSyncKey ? spaceSync.pending : !freshWorkSpace));
   const spaceReadError = spaceSyncKey && spaceSync?.key === spaceSyncKey && spaceSync.error;
-  const spaceReadFeedback = spaceReadError ? <div className="hint" role="status">
-    所选空间的事项读取未完成。{spaceReadError} <button className="secondary" onClick={loadWorkSpace}>重试</button>
+  const spaceReadFeedback = spaceReadError ? <div className="banner warning work-space-feedback" role="status">
+    <CircleAlert size={16} />
+    <span>所选空间的事项读取未完成。{spaceReadError}</span>
+    <button className="secondary" onClick={loadWorkSpace}>重试</button>
   </div> : null;
   const hasFilters = workFilterCount({ ...filters, type: [] }, facets.state.applicable) > 0;
   const sidebarReorder = useTypeReorder({
@@ -2442,7 +2444,7 @@ function Workspace() {
                   <WorkFilterToolbar filters={filters} options={facets} resultCount={filtered.length}
                     nodeFilterHint={nodeFilterHint} onChange={(next) => { setPendingType(null); setFilters(next); }}
                     schemeMenu={<FilterSchemeMenu controller={filterSchemes} onNotice={(text) => setNotice({ tone: "success", text })} />} />
-                  {spaceLoading && filtered.length > 0 && <p className="hint" role="status">正在读取所选空间的事项…</p>}
+                  {spaceLoading && filtered.length > 0 && <div className="work-panel-status" role="status"><LoaderCircle className="spin" size={14} /><span>正在读取所选空间的事项…</span></div>}
                   {spaceReadFeedback}
                 </div>
                 {loading && !data ? (
