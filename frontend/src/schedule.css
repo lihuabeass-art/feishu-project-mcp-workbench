@@ -2445,6 +2445,9 @@ button.schedule-parallel-node-name:is(:hover, :focus-visible) {
   line-height: 1.45;
 }
 
+.schedule-defect-workflow .workflow-option > .workflow-required {
+  margin-top: 2px;
+}
 
 .schedule-defect-workflow .workflow-actions-footer {
   display: flex;
@@ -2764,6 +2767,9 @@ button.schedule-parallel-node-name:is(:hover, :focus-visible) {
   line-height: 1.45;
 }
 
+.schedule-workflow-dialog .schedule-workflow-actions .workflow-option > .workflow-required {
+  margin-top: 2px;
+}
 
 .schedule-workflow-dialog .schedule-workflow-actions .workflow-actions-footer {
   display: flex;

@@ -17,7 +17,7 @@ import { withWorkflowLabels, workflowValueEmpty } from "./workflowValues";
 import { invoke } from "@tauri-apps/api/core";
 import type { CreationForm } from "./creation";
 import { hasInvalidLocalCreationImages, localCreationImageIds, replaceCreationImageReference, uploadCreationImage } from "./creationImages";
-import { layoutFields, ownerCell, scheduleDatePairs, type ScheduleDatePair } from "./workflowLayout";
+import { layoutFields, ownerCell, scheduleDatePairs, summarizeRequiredFields, type ScheduleDatePair } from "./workflowLayout";
 import { loadWorkflowSkipConfirmation, useWorkflowSkipConfirmation } from "./workflowPreferences";
 import { useWorkflowSubmissions, workflowSubmissions as submissions } from "./workflowSubmissions";
 import { useScrollIsolation } from "./useScrollIsolation";
@@ -1603,15 +1603,40 @@ export function Workflow({
                         ；完成节点前仍需补齐上述必填项。
                       </p>
                     )}
-                  {!a.requires_feishu && !a.disabled_reason && a.fields.some((f) => f.required) && (
-                    <p className="hint">
-                      需填写：
-                      {a.fields
-                        .filter((f) => f.required)
-                        .map((f) => f.label)
-                        .join("、")}
-                    </p>
-                  )}
+                  {!a.requires_feishu && !a.disabled_reason && (() => {
+                    const summary = summarizeRequiredFields(a.fields);
+                    if (!summary) return null;
+                    if (summary.assigneeGroups.length === 0 && summary.general.length <= 3) {
+                      return <p className="hint">需填写：{summary.general.join("、")}</p>;
+                    }
+                    return (
+                      <div className="workflow-required" role="group" aria-label="需填写字段">
+                        <span className="workflow-required-title">需填写</span>
+                        {summary.general.length > 0 && (
+                          <div className="workflow-required-tags">
+                            {summary.general.map((name) => (
+                              <span className="workflow-required-tag" key={name}>{name}</span>
+                            ))}
+                          </div>
+                        )}
+                        {summary.assigneeGroups.map((group) => (
+                          <div className="workflow-required-group" key={group.owners.join("\0")}>
+                            <div className="workflow-required-owners">
+                              <span className="workflow-required-scope">
+                                {group.owners.length > 1 ? `按人填写（${group.owners.length}人）` : "负责人"}
+                              </span>
+                              <span className="workflow-required-names">{group.owners.join("、")}</span>
+                            </div>
+                            <div className="workflow-required-tags">
+                              {group.fields.map((name) => (
+                                <span className="workflow-required-tag" key={name}>{name}</span>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
                 );
               })}

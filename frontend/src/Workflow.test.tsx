@@ -966,3 +966,68 @@ it("草稿保存失败明确提示，不显示已保存", async () => {
   expect(screen.getByRole("status").textContent).not.toContain("已自动保存");
   expect(submit).not.toHaveBeenCalled();
 });
+
+it("多人节点的必填项预览按负责人与排期起止归并，并区分部分已完成场景", async () => {
+  const scheduleKey = (owner: string, property: "estimate_start_date" | "estimate_end_date") =>
+    JSON.stringify({ Schedule: { owner, property } });
+  const multiOwnerOptions: WorkflowOptions = {
+    version: "v-multi",
+    actions: [
+      {
+        id: "node:confirm:n1",
+        label: "完成节点「联调与自测」",
+        kind: "node",
+        fields: [
+          { key: "h-a", label: "实际工时 鲜昊琦", kind: "number", required: true, scope: "assignee", owner: "鲜昊琦", column: "实际工时" },
+          { key: "h-b", label: "实际工时 向昌顺", kind: "number", required: true, scope: "assignee", owner: "向昌顺", column: "实际工时" },
+          { key: "h-c", label: "实际工时 张正华", kind: "number", required: true, scope: "assignee", owner: "张正华", column: "实际工时" },
+          { key: "progress", label: "进度", kind: "number", required: true, scope: "node" },
+          { key: "p-a", label: "估分 鲜昊琦", kind: "number", required: true, scope: "assignee", owner: "鲜昊琦", column: "估分" },
+          { key: "p-b", label: "估分 向昌顺", kind: "number", required: true, scope: "assignee", owner: "向昌顺", column: "估分" },
+          { key: "p-c", label: "估分 张正华", kind: "number", required: true, scope: "assignee", owner: "张正华", column: "估分" },
+          { key: scheduleKey("u1", "estimate_start_date"), label: "排期 鲜昊琦 开始日期", kind: "date", required: true, scope: "assignee", owner: "鲜昊琦", column: "排期 开始日期" },
+          { key: scheduleKey("u1", "estimate_end_date"), label: "排期 鲜昊琦 结束日期", kind: "date", required: true, scope: "assignee", owner: "鲜昊琦", column: "排期 结束日期" },
+          { key: scheduleKey("u2", "estimate_start_date"), label: "排期 向昌顺 开始日期", kind: "date", required: true, scope: "assignee", owner: "向昌顺", column: "排期 开始日期" },
+          { key: scheduleKey("u2", "estimate_end_date"), label: "排期 向昌顺 结束日期", kind: "date", required: true, scope: "assignee", owner: "向昌顺", column: "排期 结束日期" },
+          { key: scheduleKey("u3", "estimate_start_date"), label: "排期 张正华 开始日期", kind: "date", required: true, scope: "assignee", owner: "张正华", column: "排期 开始日期" },
+          { key: scheduleKey("u3", "estimate_end_date"), label: "排期 张正华 结束日期", kind: "date", required: true, scope: "assignee", owner: "张正华", column: "排期 结束日期" },
+        ],
+      },
+      {
+        id: "node:confirm:n2",
+        label: "完成节点「部分已填」",
+        kind: "node",
+        fields: [
+          { key: "h-b", label: "实际工时 向昌顺", kind: "number", required: true, scope: "assignee", owner: "向昌顺", column: "实际工时" },
+          { key: "h-c", label: "实际工时 张正华", kind: "number", required: true, scope: "assignee", owner: "张正华", column: "实际工时" },
+          { key: scheduleKey("u3", "estimate_start_date"), label: "排期 张正华 开始日期", kind: "date", required: true, scope: "assignee", owner: "张正华", column: "排期 开始日期" },
+        ],
+      },
+    ],
+  };
+  vi.mocked(getWorkflowActions).mockResolvedValueOnce(multiOwnerOptions);
+  render(<Workflow item={item()} available busy={false} submit={vi.fn()} />);
+
+  const groups = await screen.findAllByRole("group", { name: "需填写字段" });
+  expect(groups).toHaveLength(2);
+
+  // 第一项：1 个节点字段 + 1 个 3 人归并组，配对的起止日期合为「排期」
+  const full = groups[0];
+  expect(full.textContent).toContain("按人填写（3人）");
+  expect(full.textContent).toContain("鲜昊琦、向昌顺、张正华");
+  expect(full.textContent).not.toContain("开始日期");
+  expect(full.textContent).not.toContain("结束日期");
+  expect(
+    Array.from(full.querySelectorAll(".workflow-required-tag")).map((el) => el.textContent),
+  ).toEqual(["进度", "实际工时", "估分", "排期"]);
+
+  // 第二项：不同负责人缺项分开归组，未配对的单边日期保留「排期 开始日期」
+  const partial = groups[1];
+  expect(partial.textContent).toContain("按人填写（2人）");
+  expect(partial.textContent).toContain("向昌顺、张正华");
+  expect(partial.textContent).toContain("负责人");
+  expect(partial.textContent).toContain("张正华");
+  expect(
+    Array.from(partial.querySelectorAll(".workflow-required-tag")).map((el) => el.textContent),
+  ).toEqual(["实际工时", "排期 开始日期"]);
+});

@@ -34,6 +34,76 @@ export function scheduleDatePairs(fields: Field[]): ScheduleDatePair[] {
   );
 }
 
+export interface RequiredAssigneeGroup {
+  owners: string[];
+  fields: string[];
+}
+
+export interface RequiredFieldsSummary {
+  general: string[];
+  assigneeGroups: RequiredAssigneeGroup[];
+  totalCount: number;
+}
+
+function schedulePairName(start: Field): string {
+  const raw =
+    start.scope === "assignee" && start.owner?.trim() && start.column?.trim()
+      ? start.column.trim()
+      : start.label.trim();
+  const stripped = raw.replace(/\s*开始日期$/, "").trim();
+  return stripped || "排期";
+}
+
+// 归并必填项预览：配对的排期起止日期合为一项，按负责人归拢重复字段，避免长串铺开。
+export function summarizeRequiredFields(
+  fields: Field[],
+): RequiredFieldsSummary | null {
+  const required = fields.filter((field) => field.required);
+  if (required.length === 0) return null;
+
+  const pairs = scheduleDatePairs(required);
+  const pairedStarts = new Set(pairs.map((pair) => pair.start.key));
+  const pairedEnds = new Set(pairs.map((pair) => pair.end.key));
+
+  const general: string[] = [];
+  const byField = new Map<string, string[]>();
+
+  for (const field of required) {
+    if (pairedEnds.has(field.key)) continue;
+    const isPaired = pairedStarts.has(field.key);
+    const owner = field.scope === "assignee" ? field.owner?.trim() : undefined;
+    const column = field.scope === "assignee" ? field.column?.trim() : undefined;
+    if (owner && column) {
+      const name = isPaired ? schedulePairName(field) : column;
+      const owners = byField.get(name) ?? [];
+      if (!owners.includes(owner)) owners.push(owner);
+      byField.set(name, owners);
+    } else {
+      const name = isPaired
+        ? schedulePairName(field)
+        : field.label.trim() || field.label;
+      if (!general.includes(name)) general.push(name);
+    }
+  }
+
+  const groupMap = new Map<string, RequiredAssigneeGroup>();
+  for (const [name, owners] of byField) {
+    const key = owners.join("\0");
+    let group = groupMap.get(key);
+    if (!group) {
+      group = { owners, fields: [] };
+      groupMap.set(key, group);
+    }
+    group.fields.push(name);
+  }
+
+  const assigneeGroups = [...groupMap.values()];
+  const totalCount =
+    general.length +
+    assigneeGroups.reduce((sum, group) => sum + group.fields.length, 0);
+  return { general, assigneeGroups, totalCount };
+}
+
 export interface OwnerTable {
   key: string;
   columns: string[];
