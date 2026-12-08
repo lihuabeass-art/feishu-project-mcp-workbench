@@ -544,6 +544,24 @@ pub(crate) fn is_read_throttle(error: &BackendError) -> bool {
     matches!(error, BackendError::Tool { code, message, .. } if throttle_value(code.unwrap_or(0), message, None).is_some())
 }
 
+/// 实测 `list_workitem_field_config` 对空间内已停用或不存在的工作项类型返回
+/// `error=WorkItemTypeNotFound` 且 `retriable=false`；仅在两者同时命中时认定为不可用类型。
+pub(crate) fn is_workitem_type_not_found(error: &BackendError) -> bool {
+    let BackendError::Tool { tool, message, .. } = error else {
+        return false;
+    };
+    if tool != "list_workitem_field_config" {
+        return false;
+    }
+    let lower = message.to_lowercase();
+    let tokens: Vec<_> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|part| !part.is_empty())
+        .collect();
+    let field_is = |name, value| tokens.windows(2).any(|pair| pair == [name, value]);
+    field_is("error", "workitemtypenotfound") && field_is("retriable", "false")
+}
+
 fn throttle_structured(value: &Value) -> Option<Option<Duration>> {
     let code = value
         .get("code")

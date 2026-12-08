@@ -97,6 +97,7 @@ pub async fn refresh_catalog(client: &dyn TodoSource, inputs: std::collections::
         let mut names = input.names;
         if let Some(space) = &previous { names.extend(space.name.iter().chain(space.simple_name.iter()).cloned()); }
         let resolved = resolve_space(client, &key, &names, max_pages).await;
+        let space_verified = resolved.is_ok();
         let mut space = match resolved {
             Ok((id, name, simple)) => {
                 // 每次从本轮已合并的目录中取最新值，别名和正式 key 不得互相覆盖。
@@ -128,6 +129,9 @@ pub async fn refresh_catalog(client: &dyn TodoSource, inputs: std::collections::
         for kind in input.types {
             match project_options(client, &space.project_key, &kind, max_pages).await {
                 Ok(options) => { space.projects.retain(|p| p.type_key != kind); space.projects.extend(options); },
+                Err(e) if space_verified && crate::mcp::feishu::is_workitem_type_not_found(&e) => {
+                    space.projects.retain(|p| p.type_key != kind);
+                },
                 Err(e) => {
                     crate::diagnostics::record_catalog_failure(&e, token);
                     warning_kinds.push(e.kind().as_str().to_owned());

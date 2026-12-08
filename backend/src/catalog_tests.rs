@@ -248,3 +248,104 @@ async fn catalog_failures_expose_stable_kinds_and_redacted_diagnostics_without_l
     assert!(result.warnings.iter().all(|warning| !warning.contains("fixture-token") && warning.contains("***")));
     assert_eq!(serde_json::to_value(&result.spaces).unwrap(), expected);
 }
+
+#[tokio::test]
+async fn verified_space_skips_non_retriable_missing_work_item_type_without_warning() {
+    struct MixedTypes;
+    #[async_trait]
+    impl TodoSource for MixedTypes {
+        async fn describe(&self) -> Result<ConnectionInfo, BackendError> { unreachable!() }
+        async fn close(&mut self) {}
+        async fn call_tool(&self, tool: &str, args: &serde_json::Map<String, Value>) -> Result<ToolResultPayload, BackendError> {
+            match tool {
+                "search_project_info" => Ok(ToolResultPayload::from_json(json!({
+                    "projects":[{"project_key":"p","name":"正式空间","simple_name":"alias"}],
+                    "pagination":{"has_more":false}
+                }))),
+                "list_workitem_field_config" => match args.get("work_item_type").and_then(Value::as_str) {
+                    Some("disabled_story") => Ok(ToolResultPayload {
+                        is_error: true, structured: None,
+                        text_blocks: vec!["error=WorkItemTypeNotFound,message=work item type disabled_story not found,retriable=false\nlogid: fixture-log".into()],
+                    }),
+                    Some("issue") => Ok(ToolResultPayload::from_json(fields())),
+                    other => panic!("意外的工作项类型：{other:?}"),
+                },
+                "search_by_mql" => Ok(ToolResultPayload::from_json(page(&[1, 2, 3]))),
+                _ => panic!("目录不应发出其他请求：{tool}"),
+            }
+        }
+    }
+    let cached = vec![SpaceCatalog {
+        project_key: "p".into(), name: Some("正式空间".into()), simple_name: Some("alias".into()),
+        projects: vec![
+            ProjectOption { type_key: "disabled_story".into(), project: RelatedProject {
+                field_key: "custom-project".into(), id: "99".into(), name: "旧停用项目".into(),
+            } },
+            ProjectOption { type_key: "issue".into(), project: RelatedProject {
+                field_key: "custom-project".into(), id: "0".into(), name: "旧缺陷项目".into(),
+            } },
+        ],
+    }];
+    let inputs = std::collections::BTreeMap::from([("p".into(), CatalogInput {
+        types: BTreeSet::from(["disabled_story".into(), "issue".into()]), ..Default::default()
+    })]);
+    let result = refresh_catalog(&MixedTypes, inputs, cached, 3, None).await.unwrap();
+    assert!(result.warnings.is_empty());
+    assert!(result.warning_kinds.is_empty());
+    assert_eq!(result.spaces.len(), 1);
+    let projects = &result.spaces[0].projects;
+    assert_eq!(projects.len(), 3);
+    assert!(projects.iter().all(|p| p.type_key == "issue"));
+}
+
+#[tokio::test]
+async fn unverified_space_retriable_or_other_tool_type_not_found_keeps_warning_and_cache() {
+    struct GuardedCatalog { space_ok: bool, field_error: Option<&'static str>, mql_error: Option<&'static str> }
+    #[async_trait]
+    impl TodoSource for GuardedCatalog {
+        async fn describe(&self) -> Result<ConnectionInfo, BackendError> { unreachable!() }
+        async fn close(&mut self) {}
+        async fn call_tool(&self, tool: &str, _: &serde_json::Map<String, Value>) -> Result<ToolResultPayload, BackendError> {
+            match tool {
+                "search_project_info" if self.space_ok => Ok(ToolResultPayload::from_json(json!({
+                    "projects":[{"project_key":"p","name":"正式空间"}],
+                    "pagination":{"has_more":false}
+                }))),
+                "search_project_info" => Err(BackendError::Connection {
+                    endpoint: "https://service.example.invalid/mcp".into(), detail: "timeout".into(),
+                }),
+                "list_workitem_field_config" => match self.field_error {
+                    Some(text) => Ok(ToolResultPayload { is_error: true, structured: None, text_blocks: vec![text.into()] }),
+                    None => Ok(ToolResultPayload::from_json(fields())),
+                },
+                "search_by_mql" => Ok(ToolResultPayload {
+                    is_error: true, structured: None, text_blocks: vec![self.mql_error.unwrap().into()],
+                }),
+                _ => panic!("目录不应发出其他请求：{tool}"),
+            }
+        }
+    }
+    let cached = || vec![SpaceCatalog {
+        project_key: "p".into(), name: Some("正式空间".into()), simple_name: None,
+        projects: vec![ProjectOption { type_key: "story".into(), project: RelatedProject {
+            field_key: "custom-project".into(), id: "1".into(), name: "历史项目".into(),
+        } }],
+    }];
+    let inputs = || std::collections::BTreeMap::from([("p".into(), CatalogInput {
+        types: BTreeSet::from(["story".into()]), ..Default::default()
+    })]);
+    let cases = [
+        (GuardedCatalog { space_ok: true, field_error: Some("error=WorkItemTypeNotFound,retriable=true"), mql_error: None }, vec!["tool"]),
+        (GuardedCatalog { space_ok: true, field_error: Some("error=WorkItemTypeNotFound,message=missing"), mql_error: None }, vec!["tool"]),
+        (GuardedCatalog { space_ok: true, field_error: Some("error=OtherError,retriable=false"), mql_error: None }, vec!["tool"]),
+        (GuardedCatalog { space_ok: false, field_error: Some("error=WorkItemTypeNotFound,retriable=false"), mql_error: None }, vec!["connection", "tool"]),
+        (GuardedCatalog { space_ok: true, field_error: None, mql_error: Some("error=WorkItemTypeNotFound,retriable=false") }, vec!["tool"]),
+    ];
+    for (client, expected_kinds) in cases {
+        let result = refresh_catalog(&client, inputs(), cached(), 3, None).await.unwrap();
+        assert_eq!(result.warning_kinds, expected_kinds);
+        assert_eq!(result.warnings.len(), expected_kinds.len());
+        assert_eq!(result.spaces[0].projects.len(), 1);
+        assert_eq!(result.spaces[0].projects[0].project.id, "1");
+    }
+}
