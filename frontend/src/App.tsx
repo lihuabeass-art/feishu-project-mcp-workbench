@@ -20,6 +20,7 @@ import {
   CalendarDays,
   Check,
   ChevronRight,
+  CircleAlert,
   CircleHelp,
   Clock3,
   Cloud,
@@ -416,6 +417,7 @@ function Workspace() {
   const [pendingType, setPendingType] = useState<string | null>(null);
   const [catalogEpoch, setCatalogEpoch] = useState(0);
   const [catalogWarning, setCatalogWarning] = useState("");
+  const [catalogWarningDismissed, setCatalogWarningDismissed] = useState("");
   const catalogRequest = useRef(0);
   const catalogRevision = useRef(0);
   const catalogInFlight = useRef<{
@@ -1132,9 +1134,12 @@ function Workspace() {
       ++catalogRevision.current;
       setData((current) => current ? { ...current, workspace_catalog: result.spaces } : current);
       const kinds = result.warning_kinds?.length ? result.warning_kinds : result.warnings.length ? ["unknown"] : [];
-      setCatalogWarning(kinds.length
-        ? `空间与项目目录未刷新，已保留现有内容：${[...new Set(kinds.map(readFailureMessage))].join("；")}。`
-        : "");
+      if (kinds.length) {
+        setCatalogWarning(`空间与项目目录未刷新，已保留现有内容：${[...new Set(kinds.map(readFailureMessage))].join("；")}。`);
+      } else {
+        setCatalogWarning("");
+        setCatalogWarningDismissed("");
+      }
     }).catch((error) => {
       if (!cancelled && request === catalogRequest.current)
         setCatalogWarning(`空间与项目目录未刷新，已保留现有内容：${readFailureMessage(asError(error).kind)}。`);
@@ -1356,6 +1361,7 @@ function Workspace() {
     if (action === "sync" && incremental && syncRef.current) {
       if (!automatic && !afterWrite) {
         refreshCatalogAfterSync.current = true;
+        setCatalogWarningDismissed("");
         registerManualSync(ids);
         ids.filter((id) => manualSync.current!.remaining.has(id) &&
             (scopedSyncInFlight.current || !activeSyncIds.current.includes(id)))
@@ -1367,6 +1373,7 @@ function Workspace() {
     if (workspaceActionBlocked(action, currentActivity()) || !desktop) return;
     if (action === "sync" && !automatic) {
       refreshCatalogAfterSync.current = true;
+      setCatalogWarningDismissed("");
       if (!afterWrite) registerManualSync(ids);
     }
     if (action === "sync") {
@@ -1976,7 +1983,8 @@ function Workspace() {
   };
   const syncDisabled =
     !desktop || !source?.executable || !!contextOperation || (syncBusy && !incremental) || loading;
-  const hasAlerts = settingsRefreshFailed || !!error || !!syncFailure || !!notice || !!recoveryFeedback || Object.values(workflowReports).some((report) => !!report.error) || Object.values(typeOperationErrors).some(Boolean);
+  const visibleCatalogWarning = (view === "work" || view === "schedule") && catalogWarning && catalogWarning !== catalogWarningDismissed ? catalogWarning : "";
+  const hasAlerts = settingsRefreshFailed || !!error || !!syncFailure || !!notice || !!recoveryFeedback || !!visibleCatalogWarning || Object.values(workflowReports).some((report) => !!report.error) || Object.values(typeOperationErrors).some(Boolean);
   const alerts = (
     <>
       {settingsRefreshFailed && <div className="banner warning" role="status">
@@ -2045,12 +2053,36 @@ function Workspace() {
           </button>
         </div>
       )}
+      {visibleCatalogWarning && (
+        <div className="banner warning" role="status">
+          <CircleAlert size={17} />
+          <span>{visibleCatalogWarning}</span>
+          {view === "schedule" && (
+            <button
+              className="secondary"
+              onClick={() => {
+                setCatalogWarningDismissed("");
+                setCatalogEpoch((value) => value + 1);
+              }}
+            >
+              重试空间目录
+            </button>
+          )}
+          <button
+            className="icon-button"
+            aria-label="关闭空间与项目目录提示"
+            onClick={() => setCatalogWarningDismissed(visibleCatalogWarning)}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
       {notice && (
         <div
           className={`banner ${notice.tone} ${notice.tone === "success" ? "toast" : ""}`}
           role="status"
         >
-          <Check size={17} />
+          {notice.tone === "warning" ? <CircleAlert size={17} /> : <Check size={17} />}
           <span>{notice.text}</span>
           <button
             className="icon-button"
@@ -2410,7 +2442,6 @@ function Workspace() {
                   <WorkFilterToolbar filters={filters} options={facets} resultCount={filtered.length}
                     nodeFilterHint={nodeFilterHint} onChange={(next) => { setPendingType(null); setFilters(next); }}
                     schemeMenu={<FilterSchemeMenu controller={filterSchemes} onNotice={(text) => setNotice({ tone: "success", text })} />} />
-                  {catalogWarning && <p className="hint" role="status">{catalogWarning}</p>}
                   {spaceLoading && filtered.length > 0 && <p className="hint" role="status">正在读取所选空间的事项…</p>}
                   {spaceReadFeedback}
                 </div>

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderMyWork } from "./renderMyWork";
+import * as scheduleApi from "./scheduleApi";
 import { discoverSpaces, loadSnapshot, refreshWorkspaceCatalog, saveWorkSource, setWorkSourceEnabled, syncTodos } from "./api";
 import * as scheduleApi from "./scheduleApi";
 import type { CachedItem, CatalogRefresh, Snapshot, SpaceCatalog, SpaceDiscovery, SyncReport } from "./types";
@@ -454,6 +455,41 @@ it.each([
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByRole("combobox", { name: "所属项目" }).textContent).toBe("医生平台");
   expect(within(screen.getByRole("region", { name: "工作清单" })).getByText("需求1")).toBeTruthy();
+});
+
+it("目录失败提示统一显示在页面顶部横幅，可关闭且事项安排不重复渲染", async () => {
+  vi.mocked(loadSnapshot).mockResolvedValue({ ...snapshot(), workspace_catalog: catalog });
+  vi.mocked(refreshWorkspaceCatalog).mockResolvedValue({
+    spaces: catalog, warnings: ["timeout"], warning_kinds: ["tool"],
+  });
+  const emptySchedule: scheduleApi.ScheduleRead = {
+    sessionId: "all-spaces", sources: [], people: [], targets: [], readAt: "", readAtMs: Date.now(), complete: true,
+  };
+  const schedule = vi.spyOn(scheduleApi, "loadScheduleSession").mockResolvedValue(emptySchedule);
+  const user = userEvent.setup();
+  renderMyWork();
+  const message = await screen.findByText(/空间与项目目录未刷新/);
+  const banner = message.closest(".banner.warning");
+  expect(banner).toBeTruthy();
+  expect(banner?.getAttribute("role")).toBe("status");
+  expect(message.closest(".work-panel-header")).toBeNull();
+  expect(screen.queryByRole("button", { name: "重试空间目录" })).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "事项安排" }));
+  expect(await screen.findByRole("button", { name: "重试空间目录" })).toBeTruthy();
+  expect(screen.getAllByText(/空间与项目目录未刷新/)).toHaveLength(1);
+  expect(screen.getByText(/空间与项目目录未刷新/).closest(".banner.warning")).toBeTruthy();
+
+  await user.click(screen.getByRole("button", { name: "关闭空间与项目目录提示" }));
+  expect(screen.queryByText(/空间与项目目录未刷新/)).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: /我的工作/ }));
+  expect(screen.queryByText(/空间与项目目录未刷新/)).toBeNull();
+
+  vi.mocked(syncTodos).mockResolvedValue(report(false));
+  await user.click(screen.getByRole("button", { name: "立即刷新" }));
+  expect(await screen.findByText(/空间与项目目录未刷新/)).toBeTruthy();
+  schedule.mockRestore();
 });
 
 it.each([false, true])("目录自动读取未完成时立即刷新复用请求，连续点击不重复同步（增量：%s）", async (incremental) => {

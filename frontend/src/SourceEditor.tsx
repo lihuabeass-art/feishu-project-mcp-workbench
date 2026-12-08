@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { CircleAlert } from "lucide-react";
 import { discoverSourceFields, saveWorkSource } from "./api";
 import { asError } from "./model";
 import { Select } from "./Select";
@@ -418,7 +419,12 @@ export function SourceEditor({
                 本次没有发现可访问的空间；已保留现有候选，也可手动填写空间标识。
               </p>
             )}
-            {spaceDiscoveryWarning && <p className="hint" role="status">{spaceDiscoveryWarning}</p>}
+            {spaceDiscoveryWarning && (
+              <div className="banner warning source-discovery-warning" role="status">
+                <CircleAlert size={15} />
+                <span>{spaceDiscoveryWarning}</span>
+              </div>
+            )}
             {builtinKey === "stories" && <p className="hint">同步该空间内我参与的需求，进入工作清单后可再按「所属项目」筛选。</p>}
           </>
         )}
