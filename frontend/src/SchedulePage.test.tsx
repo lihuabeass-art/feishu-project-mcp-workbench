@@ -4020,8 +4020,10 @@ it("我的排期省去行内重复本人头像，优先点亮本人当前节点�
   expect(qaNodes.find((el) => el.textContent === "测试用例设计")?.classList.contains("is-mine")).toBe(true);
   expect(qaNodes.find((el) => el.textContent === "前端代码研发")?.classList.contains("is-mine")).toBe(false);
   const css = await loadCss("./schedule.css");
-  expect(css).toMatch(/\.schedule-current-node\.is-mine::after[\s\S]*?animation:\s*schedule-bar-sheen/);
-  expect(css).toMatch(/\.schedule-current-node\.is-mine::before[\s\S]*?animation:\s*schedule-mine-dot-pulse/);
+  expect(qaNodes[0].querySelector('.schedule-current-node-dot[aria-hidden="true"]')).toBeTruthy();
+  expect(qaNodes[1].querySelector(".schedule-current-node-dot")).toBeNull();
+  expect(css).toMatch(/\.schedule-current-node\.is-mine::after,\s*\.schedule-bar\.is-schedulable::after\s*\{[^}]*animation:\s*schedule-bar-sheen/);
+  expect(css).toMatch(/\.schedule-current-node-dot::before\s*\{[^}]*animation:\s*schedule-mine-dot-pulse/);
 
   // 账号未确认的回退只读模式（accountError）下，「我的排期」保留行内头像且不虚构本人高亮
   cleanup();

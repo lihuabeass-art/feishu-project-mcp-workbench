@@ -121,6 +121,12 @@ export function ScheduleNodeOwners({ name, owners, style, isCurrentOwner = false
 }) {
   const { triggerProps, renderTooltip, dismiss } = useAnchoredTooltip([owners]);
   const className = `schedule-current-node${isCurrentOwner ? " is-mine" : ""}`;
+  const label = (
+    <>
+      {isCurrentOwner && <span className="schedule-current-node-dot" aria-hidden="true" />}
+      {name}
+    </>
+  );
 
   return <>
     {onOpen ? (
@@ -128,8 +134,8 @@ export function ScheduleNodeOwners({ name, owners, style, isCurrentOwner = false
         event.stopPropagation();
         dismiss();
         onOpen(event.currentTarget);
-      }}>{name}</button>
-    ) : <span {...triggerProps} className={className} style={style}>{name}</span>}
+      }}>{label}</button>
+    ) : <span {...triggerProps} className={className} style={style}>{label}</span>}
     {renderTooltip(() =>
       owners.map((person) => (
         <span key={person.id || person.name} className="schedule-node-owner">

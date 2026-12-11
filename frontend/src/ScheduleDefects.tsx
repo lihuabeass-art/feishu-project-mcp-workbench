@@ -35,7 +35,12 @@ const priorityLevels = [0, 1, 2, 3, 4];
 function DefectPriority({ priority }: { priority?: string | null }) {
   if (!priority) return null;
   const level = priorityLevel(priority);
-  return <span className="schedule-defect-priority" data-level={level}>{level === undefined ? priority : `P${level}`}</span>;
+  return (
+    <span className="schedule-defect-priority" data-level={level}>
+      {level !== undefined && <span className="schedule-defect-priority-rim" aria-hidden="true" />}
+      {level === undefined ? priority : `P${level}`}
+    </span>
+  );
 }
 
 const isInProgress = (status: string) => status === "处理中";

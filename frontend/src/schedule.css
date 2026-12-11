@@ -405,12 +405,6 @@
   min-width: 0;
 }
 
-@property --schedule-priority-angle {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 30deg;
-}
-
 .schedule-defect-priority {
   --priority-a: #87978e;
   --priority-b: #aab8ae;
@@ -420,6 +414,13 @@
   --priority-speed: 6.2s;
   --priority-sweep: 44deg;
   --priority-track: color-mix(in srgb, var(--priority-a) 22%, var(--line));
+  --priority-fill: linear-gradient(115deg,
+    color-mix(in srgb, var(--priority-a) var(--priority-tint), var(--surface-solid)),
+    color-mix(in srgb, var(--priority-b) var(--priority-tint), var(--surface-solid)));
+  --priority-gradient: conic-gradient(from 30deg, var(--priority-track),
+    color-mix(in srgb, var(--priority-a) var(--priority-rim), var(--line)) calc(var(--priority-sweep) * 0.3),
+    color-mix(in srgb, var(--priority-b) var(--priority-rim), var(--line)) calc(var(--priority-sweep) * 0.65),
+    var(--priority-track) var(--priority-sweep), var(--priority-track));
   display: inline-grid;
   place-items: center;
   flex: none;
@@ -432,12 +433,8 @@
   font-weight: 650;
   line-height: 17px;
   font-variant-numeric: tabular-nums;
-  background:
-    linear-gradient(115deg, color-mix(in srgb, var(--priority-a) var(--priority-tint), var(--surface-solid)), color-mix(in srgb, var(--priority-b) var(--priority-tint), var(--surface-solid))) padding-box,
-    conic-gradient(from var(--schedule-priority-angle), var(--priority-track),
-      color-mix(in srgb, var(--priority-a) var(--priority-rim), var(--line)) calc(var(--priority-sweep) * 0.3),
-      color-mix(in srgb, var(--priority-b) var(--priority-rim), var(--line)) calc(var(--priority-sweep) * 0.65),
-      var(--priority-track) var(--priority-sweep), var(--priority-track)) border-box;
+  background-image: var(--priority-fill), var(--priority-gradient);
+  background-clip: padding-box, border-box;
   box-shadow: 0 0 6px color-mix(in srgb, var(--priority-a) var(--priority-halo), transparent);
 }
 
@@ -451,15 +448,49 @@
 :root[data-appearance="pearl"] .schedule-defect-priority[data-level="2"] { --priority-a: #799ac8; --priority-b: #73b6b4; }
 :root[data-appearance="pearl"] .schedule-defect-priority[data-level="3"] { --priority-a: #7aaba3; --priority-b: #a3bfb4; }
 
+.schedule-defect-priority-rim { display: none; }
+
 @media (prefers-reduced-motion: no-preference) {
-  .schedule-defect-priority[data-level] {
-    animation: schedule-defect-priority-marquee var(--priority-speed) linear infinite;
+  @supports (background: conic-gradient(red, blue)) and (color: color-mix(in srgb, red, blue)) {
+    .schedule-defect-priority[data-level] {
+      position: relative;
+      isolation: isolate;
+      background: none;
+    }
+    .schedule-defect-priority[data-level]::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      border-radius: 5px;
+      background: var(--priority-fill);
+      pointer-events: none;
+    }
+    .schedule-defect-priority-rim {
+      display: block;
+      position: absolute;
+      inset: -1px;
+      z-index: -2;
+      overflow: hidden;
+      border-radius: inherit;
+      pointer-events: none;
+    }
+    .schedule-defect-priority-rim::before {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 200%;
+      aspect-ratio: 1;
+      background: var(--priority-gradient);
+      animation: schedule-defect-priority-marquee var(--priority-speed) linear infinite;
+    }
   }
 }
 
 @keyframes schedule-defect-priority-marquee {
-  from { --schedule-priority-angle: 30deg; }
-  to { --schedule-priority-angle: 390deg; }
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
 }
 
 .schedule-defect-status {
@@ -888,7 +919,7 @@
   cursor: grabbing;
 }
 
-.schedule-page.is-scrollbar-dragging .schedule-current-node.is-mine::before,
+.schedule-page.is-scrollbar-dragging .schedule-current-node-dot::before,
 .schedule-page.is-scrollbar-dragging .schedule-current-node.is-mine::after,
 .schedule-page.is-scrollbar-dragging .schedule-bar.is-schedulable::after {
   animation-play-state: paused;
@@ -1371,34 +1402,59 @@ button.schedule-parallel-node-name:is(:hover, :focus-visible) {
   );
 }
 
-.schedule-current-node.is-mine::after {
+/* 平移预绘制的渐变层，位移与原渐变的背景位置行程一致。 */
+.schedule-current-node.is-mine::after,
+.schedule-bar.is-schedulable::after {
   content: "";
   position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
+  inset: 0 auto 0 0;
   background: var(--schedule-sheen);
-  background-size: 250% 100%;
-  animation: schedule-bar-sheen 5.8s ease-in-out infinite;
+  animation: schedule-bar-sheen var(--schedule-sheen-duration) ease-in-out infinite;
   pointer-events: none;
 }
 
+.schedule-current-node.is-mine::after {
+  --schedule-sheen-duration: 5.8s;
+  --schedule-sheen-offset: -60%;
+  width: 250%;
+  z-index: -1;
+}
+
 .schedule-current-node.is-mine::before {
-  --schedule-dot-ring-soft: rgba(53, 117, 100, 0.16);
-  --schedule-dot-ring-strong: rgba(53, 117, 100, 0.34);
-  --schedule-dot-ring-soft: color-mix(in srgb, var(--schedule-node-color) 16%, transparent);
-  --schedule-dot-ring-strong: color-mix(in srgb, var(--schedule-node-color) 34%, transparent);
-  box-shadow: none;
-  box-shadow: 0 0 0 2px var(--schedule-dot-ring-soft);
+  content: none;
+}
+
+.schedule-current-node-dot {
+  position: relative;
+  display: inline-block;
+  width: 5.5px;
+  height: 5.5px;
+  margin-inline-end: 4px;
+  vertical-align: 0.1em;
+}
+
+.schedule-current-node-dot::before,
+.schedule-current-node-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--schedule-node-color);
+}
+
+.schedule-current-node-dot::before {
   animation: schedule-mine-dot-pulse 2.8s ease-in-out infinite;
 }
 
+/* 以 5.5px 的节点圆点为基准，外圈分别向外扩 1.5px 和 3.2px。 */
 @keyframes schedule-mine-dot-pulse {
   0%, 100% {
-    box-shadow: 0 0 0 1.5px var(--schedule-dot-ring-soft);
+    transform: scale(1.54545455);
+    opacity: 0.16;
   }
   50% {
-    box-shadow: 0 0 0 3.2px var(--schedule-dot-ring-strong);
+    transform: scale(2.16363636);
+    opacity: 0.34;
   }
 }
 
@@ -1566,15 +1622,10 @@ button.schedule-parallel-node-name:is(:hover, :focus-visible) {
 }
 
 .schedule-bar.is-schedulable::after {
-  content: "";
-  position: absolute;
-  inset: 0;
+  --schedule-sheen-duration: 7s;
+  --schedule-sheen-offset: -61.53846154%;
+  width: 260%;
   z-index: 0;
-  border-radius: inherit;
-  background: var(--schedule-sheen);
-  background-size: 260% 100%;
-  animation: schedule-bar-sheen 7s ease-in-out infinite;
-  pointer-events: none;
 }
 
 .schedule-bar::before,
@@ -1591,8 +1642,8 @@ button.schedule-parallel-node-name:is(:hover, :focus-visible) {
 }
 
 @keyframes schedule-bar-sheen {
-  0%, 100% { background-position: 100% 50%; }
-  50% { background-position: 0% 50%; }
+  0%, 100% { transform: translateX(var(--schedule-sheen-offset)); }
+  50% { transform: translateX(0); }
 }
 
 :where(:root[data-appearance="pearl"]) .schedule-bar.is-cloud {
@@ -3120,11 +3171,13 @@ button.schedule-parallel-node-name:is(:hover, :focus-visible) {
   .schedule-bar.is-schedulable::after,
   .schedule-current-node.is-mine::after {
     animation: none;
-    background-position: 50% 50%;
+    transform: translateX(calc(var(--schedule-sheen-offset) / 2));
     opacity: 0.5;
   }
-  .schedule-current-node.is-mine::before {
+  .schedule-current-node-dot::before {
     animation: none;
+    transform: scale(1.72727273);
+    opacity: 0.16;
   }
   .schedule-switch-track,
   .schedule-switch-thumb,
@@ -3151,7 +3204,9 @@ button.schedule-parallel-node-name:is(:hover, :focus-visible) {
 @supports not (color: color-mix(in srgb, red, blue)) {
   .schedule-defect-priority {
     --priority-track: var(--line);
-    background: var(--surface-solid);
+    --priority-fill: none;
+    --priority-gradient: none;
+    background-color: var(--surface-solid);
     border-color: var(--priority-a);
     box-shadow: none;
   }
@@ -3186,10 +3241,11 @@ button.schedule-parallel-node-name:is(:hover, :focus-visible) {
     border: 1px solid var(--border-strong);
     background: var(--surface-selected);
   }
-  .schedule-current-node.is-mine::before {
-    --schedule-dot-ring-soft: rgba(53, 117, 100, 0.16);
-    --schedule-dot-ring-strong: rgba(53, 117, 100, 0.34);
-    box-shadow: none;
+  .schedule-current-node-dot::before {
+    background: #357564;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .schedule-current-node-dot::before { content: none; }
   }
   .schedule-row-current-nodes .schedule-current-node:is(:hover, :focus-visible) {
     background: var(--surface-hover);
