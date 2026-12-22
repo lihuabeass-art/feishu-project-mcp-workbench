@@ -1,10 +1,11 @@
 {
   "identifier": "window-chrome",
-  "description": "允许主窗口拖动及同步窗口按钮状态",
+  "description": "允许主窗口拖动、同步窗口按钮状态及确认离开后关闭窗口",
   "windows": ["main"],
   "permissions": [
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
-    "core:window:allow-is-maximized"
+    "core:window:allow-is-maximized",
+    "core:window:allow-destroy"
   ]
 }

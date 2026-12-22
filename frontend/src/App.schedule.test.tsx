@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
 import { useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import windowChrome from "../src-tauri/capabilities/window-chrome.json";
 import App from "./App";
 import { loadSnapshot } from "./api";
 import { closeScheduleSession, loadScheduleSession, resetScheduleSession, type ScheduleRead } from "./scheduleApi";
 import type { ScheduleSessionController } from "./SchedulePage";
 
 const desktopState = vi.hoisted(() => ({ value: false }));
+const nativeWindow = vi.hoisted(() => ({
+  onCloseRequested: vi.fn(),
+  destroy: vi.fn(),
+}));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => nativeWindow }));
 vi.mock("./api", async (original) => {
   const actual = await original<typeof import("./api")>();
   return {
@@ -49,12 +55,99 @@ vi.mock("./SchedulePage", () => ({ SchedulePage: ({ onGuardChange, preloadedSess
   return <div><span>排期页面内容</span><span>当前显示会话:{preloadedSession?.read?.sessionId}</span>{preloadedSession?.refreshError && <span>{preloadedSession.refreshError}</span>}{sessionId && <span>已复用预加载会话:{sessionId}</span>}{loadFailed && <span>读取出错</span>}<button onClick={() => preloadedSession?.onInteraction?.()}>模拟查看</button><button onClick={() => setGuard({ dirty: true, busy: false, uncertain: false })}>模拟编辑</button><button onClick={() => setGuard({ dirty: true, busy: true, uncertain: false })}>模拟同步</button><button onClick={() => setGuard({ dirty: true, busy: false, uncertain: true })}>模拟不确定结果</button><button onClick={() => void preloadedSession?.reload({ includePeople: false, forceReset: true }).then((res) => { setLoadFailed(false); setSessionId(res.sessionId); }, () => setLoadFailed(true))}>模拟出错后重新读取</button><button onClick={() => preloadedSession?.updateRead({ sessionId: "stale-closed", currentUserId: "me", peopleLoaded: false, readAt: "", complete: true, sources: [], people: [], targets: [] })}>模拟过期更新</button></div>;
 } }));
 beforeEach(() => {
+  nativeWindow.onCloseRequested.mockReset().mockResolvedValue(vi.fn());
+  nativeWindow.destroy.mockReset().mockResolvedValue(undefined);
   vi.mocked(loadSnapshot).mockReset().mockResolvedValue({ items: [], total: 0, last_success: null, runs: [], sources: [], config_path: "", db_path: "", credential_ready: false, credential_description: "" });
   vi.mocked(closeScheduleSession).mockReset().mockResolvedValue();
   vi.mocked(resetScheduleSession).mockReset().mockResolvedValue();
   vi.mocked(loadScheduleSession).mockReset();
 });
-afterEach(() => { desktopState.value = false; cleanup(); localStorage.clear(); vi.clearAllMocks(); vi.restoreAllMocks(); });
+afterEach(() => { desktopState.value = false; cleanup(); localStorage.clear(); vi.clearAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+async function renderDesktopWindow() {
+  desktopState.value = true;
+  vi.mocked(loadScheduleSession).mockResolvedValue({
+    sessionId: "close-test", currentUserId: "me", peopleLoaded: false, readAt: "",
+    complete: true, sources: [], people: [], targets: [],
+  });
+  const unlisten = vi.fn();
+  nativeWindow.onCloseRequested.mockResolvedValue(unlisten);
+  const { unmount } = render(<App />);
+  await screen.findByText("排期页面内容");
+  await waitFor(() => expect(nativeWindow.onCloseRequested).toHaveBeenCalledOnce());
+  const requestClose = () => {
+    const preventDefault = vi.fn();
+    act(() => nativeWindow.onCloseRequested.mock.calls[0][0]({ preventDefault }));
+    expect(preventDefault).toHaveBeenCalledOnce();
+  };
+  return { requestClose, unlisten, unmount };
+}
+
+it.each(["模拟编辑", "模拟同步", "模拟不确定结果"])("桌面%s期间静默拦截自动重载，手动刷新仍有离开保护", async (state) => {
+  const navigation = new EventTarget();
+  vi.stubGlobal("navigation", navigation);
+  const navigate = (navigationType = "reload", userInitiated = false) =>
+    navigation.dispatchEvent(Object.assign(new Event("navigate", { cancelable: true }), { navigationType, userInitiated }));
+  const { unmount } = await renderDesktopWindow();
+  expect(navigate()).toBe(true);
+  fireEvent.click(screen.getByText(state));
+  expect(navigate()).toBe(false);
+  expect(navigate()).toBe(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(navigate("reload", true)).toBe(true);
+  expect(navigate("push")).toBe(true);
+  expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+  unmount();
+  expect(navigate()).toBe(true);
+});
+
+it("桌面关闭时继续编辑保留草稿，再次关闭并确认放弃后直接销毁主窗口", async () => {
+  const { requestClose, unlisten, unmount } = await renderDesktopWindow();
+  fireEvent.click(screen.getByText("模拟编辑"));
+  requestClose();
+  fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+  expect(nativeWindow.destroy).not.toHaveBeenCalled();
+  requestClose();
+  fireEvent.click(screen.getByRole("button", { name: "放弃并继续" }));
+  expect(nativeWindow.destroy).toHaveBeenCalledOnce();
+  expect(unlisten).not.toHaveBeenCalled();
+  expect(windowChrome.windows).toEqual(["main"]);
+  expect(windowChrome.permissions).toContain("core:window:allow-destroy");
+  unmount();
+  expect(unlisten).toHaveBeenCalledOnce();
+});
+
+it("桌面关闭失败后保留未核实的排期和监听，再次确认可重试", async () => {
+  const { requestClose, unlisten } = await renderDesktopWindow();
+  nativeWindow.destroy.mockRejectedValueOnce(new Error("failed"));
+  fireEvent.click(screen.getByText("模拟不确定结果"));
+  requestClose();
+  fireEvent.click(screen.getByRole("button", { name: "放弃并继续" }));
+  await screen.findByText(/未能关闭窗口/);
+  expect(unlisten).not.toHaveBeenCalled();
+  expect(resetScheduleSession).not.toHaveBeenCalled();
+  requestClose();
+  expect(screen.getByRole("dialog").textContent).toContain("部分排期可能已保存");
+  fireEvent.click(screen.getByRole("button", { name: "放弃并继续" }));
+  expect(nativeWindow.destroy).toHaveBeenCalledTimes(2);
+});
+
+it("桌面同步在途时拦截关闭，不提供放弃操作", async () => {
+  const { requestClose } = await renderDesktopWindow();
+  fireEvent.click(screen.getByText("模拟同步"));
+  requestClose();
+  expect(screen.getByRole("dialog").textContent).toContain("排期正在同步");
+  expect(screen.queryByRole("button", { name: "放弃并继续" })).toBeNull();
+  expect(nativeWindow.destroy).not.toHaveBeenCalled();
+});
+
+it("桌面没有编辑时直接关闭，重复请求只执行一次", async () => {
+  const { requestClose } = await renderDesktopWindow();
+  requestClose();
+  requestClose();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(nativeWindow.destroy).toHaveBeenCalledOnce();
+});
 
 it("恢复清单模式时仍显示小窗，切回完整模式后仍可浏览我的工作和事项安排", async () => {
   localStorage.setItem("fstodo.display-mode.v1", JSON.stringify({ mode: "compact" }));

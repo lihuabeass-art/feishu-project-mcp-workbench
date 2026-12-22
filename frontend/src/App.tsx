@@ -321,14 +321,14 @@ function Workspace() {
   const schedulePeopleChecking = useRef("");
   const [scheduleCandidate, setScheduleCandidate] = useState<ScheduleRead | null>(null);
   const scheduleCandidateRef = useRef<{ read: ScheduleRead; space: string; revision: number; includePeople: boolean; sourceSignature: string } | null>(null);
-  const [scheduleExit, setScheduleExit] = useState<{ action?: () => void; defectBusy?: boolean } | null>(null);
+  const [scheduleExit, setScheduleExit] = useState<{ action?: () => void; defectBusy?: boolean; intent?: "leave" | "close" } | null>(null);
   const scheduleExitScrollRef = useScrollIsolation();
   const updateScheduleGuard = useCallback((guard: typeof scheduleGuard) => { scheduleGuardRef.current = guard; setScheduleGuard(guard); }, []);
-  const requestScheduleExit = useCallback((action: () => void) => {
+  const requestScheduleExit = useCallback((action: () => void, intent: "leave" | "close" = "leave") => {
     const guard = scheduleGuardRef.current;
     if (guard.defectWorkflow?.busy) { setScheduleExit({ defectBusy: true }); return; }
     if (guard.busy) { setScheduleExit({}); return; }
-    if (guard.dirty || guard.uncertain || guard.defectWorkflow?.dirty || guard.defectWorkflow?.uncertain) { setScheduleExit({ action }); return; }
+    if (guard.dirty || guard.uncertain || guard.defectWorkflow?.dirty || guard.defectWorkflow?.uncertain) { setScheduleExit({ action, intent }); return; }
     action();
   }, []);
   const navigate = (next: View, after?: () => void) => {
@@ -336,26 +336,52 @@ function Workspace() {
     if (view === "schedule" && next !== "schedule") requestScheduleExit(action); else action();
   };
   useEffect(() => {
-    const beforeUnload = (event: BeforeUnloadEvent) => {
+    let closing = false;
+    const needsExitProtection = () => {
       const guard = scheduleGuardRef.current;
-      if (guard.busy || guard.dirty || guard.uncertain || guard.defectWorkflow) { event.preventDefault(); event.returnValue = ""; }
+      return !closing && (guard.busy || guard.dirty || guard.uncertain || !!guard.defectWorkflow);
+    };
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (needsExitProtection()) { event.preventDefault(); event.returnValue = ""; }
     };
     window.addEventListener("beforeunload", beforeUnload);
     if (!desktop) return () => window.removeEventListener("beforeunload", beforeUnload);
+    // 脚本触发的整页重载在卸载前取消，避免打断编辑。手动刷新和旧版内核仍由 beforeunload 保护。
+    const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+    const onNavigate = (event: Event & { navigationType?: string; userInitiated?: boolean }) => {
+      if (event.navigationType === "reload" && event.userInitiated === false && event.cancelable && needsExitProtection()) {
+        event.preventDefault();
+      }
+    };
+    navigation?.addEventListener("navigate", onNavigate);
     let disposed = false;
     let unlisten: (() => void | Promise<void>) | undefined;
     void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+      if (disposed) return;
       const appWindow = getCurrentWindow();
+      const close = async () => {
+        if (disposed || closing) return;
+        closing = true;
+        try {
+          // 已通过离开确认，直接结束窗口。再次请求 close 会重新触发关闭拦截。
+          await appWindow.destroy();
+        } catch {
+          closing = false;
+          if (!disposed) setError({ kind: "window", message: "未能关闭窗口，请重试。" });
+        }
+      };
       const stop = await appWindow.onCloseRequested((event) => {
-        // Tauri's helper otherwise calls window.destroy(), which needs an extra
-        // capability. Remove this listener before the existing close command.
         event.preventDefault();
-        const close = () => { void (async () => { await unlisten?.(); unlisten = undefined; await invoke("window_action", { action: "close" }); })(); };
-        requestScheduleExit(close);
+        if (!disposed && !closing) requestScheduleExit(close, "close");
       });
       if (disposed) stop(); else unlisten = stop;
     }).catch(() => {});
-    return () => { disposed = true; unlisten?.(); window.removeEventListener("beforeunload", beforeUnload); };
+    return () => {
+      disposed = true;
+      unlisten?.();
+      navigation?.removeEventListener("navigate", onNavigate);
+      window.removeEventListener("beforeunload", beforeUnload);
+    };
   }, [requestScheduleExit]);
   const [loading, setLoading] = useState(true);
   const [contextOperation, setContextOperation] = useState<
@@ -2141,10 +2167,12 @@ function Workspace() {
           <button autoFocus className="secondary" onClick={() => setScheduleExit(null)}>{!scheduleExit.action || scheduleGuard.busy || scheduleGuard.defectWorkflow?.busy ? "知道了" : "继续编辑"}</button>
           {scheduleExit.action && !scheduleGuard.busy && !scheduleGuard.defectWorkflow?.busy && <button className="primary" onClick={() => {
             if (scheduleGuardRef.current.busy || scheduleGuardRef.current.defectWorkflow?.busy) return;
-            const hadUncertain = scheduleGuardRef.current.uncertain;
             setScheduleExit(null);
-            if (hadUncertain) invalidateScheduleSession();
-            updateScheduleGuard({ dirty: false, busy: false, uncertain: false });
+            // 关闭失败时仍需保留当前会话和编辑保护，只有在应用内离开才主动清理。
+            if (scheduleExit.intent !== "close") {
+              if (scheduleGuardRef.current.uncertain) invalidateScheduleSession();
+              updateScheduleGuard({ dirty: false, busy: false, uncertain: false });
+            }
             scheduleExit.action?.();
           }}>{scheduleGuard.dirty || !scheduleGuard.defectWorkflow ? "放弃并继续" : "离开并继续"}</button>}
         </div>
