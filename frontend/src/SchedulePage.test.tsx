@@ -954,12 +954,17 @@ it("待安排拖到日期后可拉伸，再拖回待排池直接撤回新增草�
   const bar = document.querySelector(".schedule-bar") as HTMLElement;
   expect(bar).toBeTruthy();
   const row = document.querySelector(".schedule-row-grid") as HTMLElement;
-  vi.spyOn(row, "getBoundingClientRect").mockReturnValue({ left: 0, right: 700, width: 700, top: 0, bottom: 52, height: 52, x: 0, y: 0, toJSON: () => ({}) });
+  mockDateAxis(0);
   fireEvent.dragStart(bar.querySelector(".schedule-handle.end")!, { dataTransfer: transfer });
   const drop = createEvent.drop(row, { dataTransfer: transfer }); Object.defineProperty(drop, "clientX", { value: 350 }); fireEvent(row, drop);
   const start = (screen.getByLabelText("开始日期") as HTMLInputElement).value;
   const end = (screen.getByLabelText("结束日期") as HTMLInputElement).value;
   expect((Date.parse(end) - Date.parse(start)) / 86400000).toBe(2);
+  // 拉伸掠过待排池不能误撤回，只允许拖动整条排期撤回。
+  fireEvent.dragStart(bar.querySelector(".schedule-handle.start")!, { dataTransfer: transfer });
+  fireEvent.drop(document.querySelector(".schedule-pending")!, { dataTransfer: transfer });
+  expect((screen.getByLabelText("开始日期") as HTMLInputElement).value).toBe(start);
+  expect((screen.getByLabelText("结束日期") as HTMLInputElement).value).toBe(end);
   fireEvent.dragStart(bar, { dataTransfer: transfer, clientX: 1 });
   fireEvent.drop(document.querySelector(".schedule-pending")!, { dataTransfer: transfer });
   expect((screen.getByLabelText("开始日期") as HTMLInputElement).value).toBe("");
@@ -1012,7 +1017,7 @@ it("拖动两端更新日期并限制端点不能交叉，提交最终日期", a
   vi.mocked(loadScheduleSession).mockResolvedValue(read); await setup();
   const transfer = { effectAllowed: "", setData: vi.fn() };
   const grid = document.querySelector(".schedule-row-grid") as HTMLElement;
-  vi.spyOn(grid, "getBoundingClientRect").mockReturnValue({ left: 0, right: 700, width: 700, top: 0, bottom: 52, height: 52, x: 0, y: 0, toJSON: () => ({}) });
+  mockDateAxis(0);
   const dragEdge = (edge: "start" | "end", index: number) => {
     fireEvent.dragStart(document.querySelector(`.schedule-handle.${edge}`)!, { dataTransfer: transfer });
     const over = createEvent.dragOver(grid, { dataTransfer: transfer }); Object.defineProperty(over, "clientX", { value: index * 100 + 50 }); fireEvent(grid, over);
@@ -1247,7 +1252,7 @@ it.each([0, 1, 2, 3, 4, 5, 6])("空周日历主体第 %i 列能接收待安排�
   await setup(); const transfer = { effectAllowed: "", setData: vi.fn() };
   const grid = document.querySelector(".schedule-empty-grid") as HTMLElement;
   expect(grid.children).toHaveLength(0);
-  vi.spyOn(grid, "getBoundingClientRect").mockReturnValue({ left: 100, right: 800, width: 700, top: 0, bottom: 180, height: 180, x: 100, y: 0, toJSON: () => ({}) });
+  mockDateAxis(100);
   fireEvent.dragStart(screen.getByRole("button", { name: /任务一/ }), { dataTransfer: transfer });
   const over = createEvent.dragOver(grid, { dataTransfer: transfer }); Object.defineProperty(over, "clientX", { value: 150 + index * 100 }); fireEvent(grid, over);
   const drop = createEvent.drop(grid, { dataTransfer: transfer }); Object.defineProperty(drop, "clientX", { value: 150 + index * 100 }); fireEvent(grid, drop);
@@ -1257,12 +1262,101 @@ it.each([0, 1, 2, 3, 4, 5, 6])("空周日历主体第 %i 列能接收待安排�
   expect((screen.getByLabelText("开始日期") as HTMLInputElement).value).toBe(end);
 });
 
+function mockDateAxis(left: number, width = 700) {
+  return vi.spyOn(document.querySelector(".schedule-days")!, "getBoundingClientRect")
+    .mockReturnValue({ left, width } as DOMRect);
+}
+
 const blankDragEvent = (target: Element, kind: "dragOver" | "drop", clientX: number) => {
   const event = createEvent[kind](target);
   Object.defineProperty(event, "clientX", { value: clientX });
   fireEvent(target, event);
   return event;
 };
+
+it("跨行拉伸时预览不挤占甘特图，越过标题和行间空隙松手仍按日期列落下", async () => {
+  const read = data();
+  read.targets[0].dates = { start: currentWeekDay(1), end: currentWeekDay(2) };
+  read.targets.push({ ...read.targets[0], id: "two", title: "任务二", identity: { ...identity, item: "two" } });
+  vi.mocked(loadScheduleSession).mockResolvedValue(read);
+  await setup();
+  const axis = mockDateAxis(300);
+  const bar = screen.getByRole("button", { name: /任务一/ });
+  const otherRow = screen.getByRole("button", { name: /任务二/ }).closest(".schedule-row")!;
+  const main = screen.getByRole("region", { name: "排期甘特图" });
+  const transfer = { effectAllowed: "", setData: vi.fn(), setDragImage: vi.fn() };
+  fireEvent.dragStart(bar.querySelector(".schedule-handle.end")!, { dataTransfer: transfer });
+  expect(transfer.setDragImage).toHaveBeenCalledOnce();
+  expect(blankDragEvent(otherRow.querySelector(".schedule-row-label strong")!, "dragOver", 210).defaultPrevented).toBe(true);
+  expect(document.querySelector(".schedule-preview time")?.textContent).toBe(currentWeekDay(1));
+  expect(blankDragEvent(otherRow, "dragOver", 650).defaultPrevented).toBe(true);
+  expect(document.querySelector(".schedule-preview-dates")?.textContent).toBe(`${currentWeekDay(1)} → ${currentWeekDay(3)}`);
+  expect(main.querySelector(".schedule-preview")).toBeNull();
+  expect(screen.queryByLabelText("排期检查器")).toBeNull();
+
+  // 横向滚动后同一个屏幕坐标应重新命中日期列。
+  axis.mockReturnValue({ left: 100, width: 700 } as DOMRect);
+  expect(blankDragEvent(main, "dragOver", 650).defaultPrevented).toBe(true);
+  expect(document.querySelector(".schedule-preview-head")?.textContent).toContain("调整结束日期5 天");
+  expect(main.querySelectorAll(".schedule-days .in-preview")).toHaveLength(5);
+  expect(main.querySelector<HTMLElement>(".schedule-preview-bar")?.style.gridColumn).toBe("2 / 7");
+  expect(otherRow.querySelector(".schedule-preview-bar")).toBeNull();
+  blankDragEvent(main, "drop", 650);
+  expect((screen.getByLabelText("开始日期") as HTMLInputElement).value).toBe(currentWeekDay(1));
+  expect((screen.getByLabelText("结束日期") as HTMLInputElement).value).toBe(currentWeekDay(5));
+  expect(document.querySelector(".schedule-drag-layer")).toBeNull();
+  expect(document.querySelector(".schedule-preview-columns")).toBeNull();
+  expect(submitScheduleTargets).not.toHaveBeenCalled();
+});
+
+it("已排期卡片可从名称列进入，离开甘特图清掉预览，重新拖入后保留跨周跨度", async () => {
+  const read = data();
+  read.targets[0].dates = { start: currentWeekDay(0), end: currentWeekDay(2) };
+  vi.mocked(loadScheduleSession).mockResolvedValue(read);
+  await setup();
+  fireEvent.click(screen.getByRole("tab", { name: /已排期/ }));
+  mockDateAxis(300);
+  const pool = document.querySelector(".schedule-outside-item")!;
+  const main = screen.getByRole("region", { name: "排期甘特图" });
+  fireEvent.dragStart(pool, { dataTransfer: { effectAllowed: "", setData: vi.fn() } });
+  const label = main.querySelector(".schedule-row-label")!;
+  expect(blankDragEvent(label, "dragOver", 150).defaultPrevented).toBe(true);
+  expect(document.querySelector(".schedule-preview-head")?.textContent).toContain("3 天");
+  fireEvent.dragLeave(main);
+  expect(document.querySelector(".schedule-preview")).toBeNull();
+  expect(document.querySelector(".schedule-preview-bar")).toBeNull();
+  const calendar = main.querySelector(".schedule-calendar")!;
+  blankDragEvent(calendar, "dragOver", 950);
+  expect(document.querySelector(".schedule-preview-dates")?.textContent).toBe(`${currentWeekDay(6)} → ${currentWeekDay(8)}`);
+  expect(main.querySelectorAll(".schedule-days .in-preview")).toHaveLength(1);
+  blankDragEvent(calendar, "drop", 950);
+  expect((screen.getByLabelText("开始日期") as HTMLInputElement).value).toBe(currentWeekDay(6));
+  expect((screen.getByLabelText("结束日期") as HTMLInputElement).value).toBe(currentWeekDay(8));
+  expect(submitScheduleTargets).not.toHaveBeenCalled();
+});
+
+it("拖动中换周不把旧预览画在首列，松手展开检查器后只滚动被遮住的距离", async () => {
+  await setup();
+  const main = screen.getByRole("region", { name: "排期甘特图" });
+  const card = screen.getByRole("button", { name: /任务一/ });
+  const transfer = { effectAllowed: "", setData: vi.fn() };
+  fireEvent.dragStart(card, { dataTransfer: transfer });
+  fireEvent.dragOver(main.querySelectorAll(".schedule-days strong")[2], { dataTransfer: transfer });
+  expect(document.querySelector(".schedule-preview time")?.textContent).toBe(currentWeekDay(2));
+  fireEvent.click(screen.getByRole("button", { name: "下一周" }));
+  expect(document.querySelector(".schedule-preview")).toBeNull();
+  expect(main.querySelector(".schedule-preview-columns")).toBeNull();
+  const column = main.querySelectorAll(".schedule-days > div")[6];
+  vi.spyOn(column, "getBoundingClientRect").mockReturnValue({ left: 810, right: 910 } as DOMRect);
+  vi.spyOn(main, "getBoundingClientRect").mockImplementation(() => ({
+    left: 100, right: screen.queryByLabelText("排期检查器") ? 750 : 1054,
+  } as DOMRect));
+  fireEvent.dragOver(column, { dataTransfer: transfer });
+  expect(main.scrollLeft).toBe(0);
+  fireEvent.drop(column, { dataTransfer: transfer });
+  expect((screen.getByLabelText("开始日期") as HTMLInputElement).value).toBe(currentWeekDay(13));
+  expect(main.scrollLeft).toBe(160);
+});
 
 it.each([7, 14].flatMap((span) => Array.from({ length: span }, (_, index) => [span, index])))
   ("已有排期时，%i 天视图下方留白的第 %i 列可预览并新增排期草稿", async (span, index) => {
@@ -1274,11 +1368,13 @@ it.each([7, 14].flatMap((span) => Array.from({ length: span }, (_, index) => [sp
     expect(document.querySelectorAll(".schedule-row")).toHaveLength(1);
     expect(screen.queryByText("本周暂无可显示的安排")).toBeNull();
     const grid = document.querySelector(".schedule-empty-grid") as HTMLElement;
-    vi.spyOn(grid, "getBoundingClientRect").mockReturnValue({ left: 300, width: span * 100 } as DOMRect);
+    mockDateAxis(300, span * 100);
     fireEvent.dragStart(screen.getByRole("button", { name: /任务一/ }), { dataTransfer: { effectAllowed: "", setData: vi.fn() } });
     expect(grid.children).toHaveLength(0);
     expect(blankDragEvent(grid, "dragOver", 350 + index * 100).defaultPrevented).toBe(true);
-    expect(document.querySelector(".schedule-preview")?.textContent).toBe(`${currentWeekDay(index)} → ${currentWeekDay(index)}`);
+    expect(document.querySelector(".schedule-preview time")?.textContent).toBe(currentWeekDay(index));
+    expect(document.querySelector(".schedule-preview-head")?.textContent).toContain("1 天");
+    expect(document.querySelector(".schedule-days > .in-preview")?.getAttribute("data-schedule-day")).toBe(currentWeekDay(index));
     blankDragEvent(grid, "drop", 350 + index * 100);
     expect((screen.getByLabelText("开始日期") as HTMLInputElement).value).toBe(currentWeekDay(index));
     expect((screen.getByLabelText("结束日期") as HTMLInputElement).value).toBe(currentWeekDay(index));
@@ -1290,13 +1386,12 @@ it.each([7, 14].flatMap((span) => Array.from({ length: span }, (_, index) => [sp
 it.each([false, true])("名称列下方留白可接收拖放，按今天是否在当前窗口选择默认日期（未来周=%s）", async (futureWeek) => {
   await setup();
   if (futureWeek) fireEvent.click(screen.getByRole("button", { name: "下一周" }));
-  const grid = document.querySelector(".schedule-empty-grid") as HTMLElement;
-  vi.spyOn(grid, "getBoundingClientRect").mockReturnValue({ left: 300, width: 700 } as DOMRect);
+  mockDateAxis(300);
   const blank = document.querySelector(".schedule-blank-area")!;
   const expected = futureWeek ? currentWeekDay(7) : new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   fireEvent.dragStart(screen.getByRole("button", { name: /任务一/ }), { dataTransfer: { effectAllowed: "", setData: vi.fn() } });
   blankDragEvent(blank, "dragOver", 150);
-  expect(document.querySelector(".schedule-preview")?.textContent).toBe(`${expected} → ${expected}`);
+  expect(document.querySelector(".schedule-preview time")?.textContent).toBe(expected);
   blankDragEvent(blank, "drop", 150);
   expect((screen.getByLabelText("开始日期") as HTMLInputElement).value).toBe(expected);
   expect((screen.getByLabelText("结束日期") as HTMLInputElement).value).toBe(expected);
@@ -1310,15 +1405,14 @@ it("已有多日排期可移到下方留白并拉伸，取消拖动或外部拖�
   await setup();
   fireEvent.click(screen.getByRole("button", { name: /任务一/ }));
   const grid = document.querySelector(".schedule-empty-grid") as HTMLElement;
-  vi.spyOn(grid, "getBoundingClientRect").mockReturnValue({ left: 300, width: 700 } as DOMRect);
+  mockDateAxis(300);
   expect(blankDragEvent(grid, "dragOver", 650).defaultPrevented).toBe(false);
   blankDragEvent(grid, "drop", 650);
   expect((screen.getByLabelText("开始日期") as HTMLInputElement).value).toBe(currentWeekDay(0));
   const transfer = { effectAllowed: "", setData: vi.fn() };
   const bar = document.querySelector(".schedule-bar") as HTMLElement;
-  vi.spyOn(bar, "getBoundingClientRect").mockReturnValue({ left: 300, width: 200 } as DOMRect);
   const start = createEvent.dragStart(bar, { dataTransfer: transfer });
-  Object.defineProperty(start, "clientX", { value: 350 });
+  Object.defineProperty(start, "clientX", { value: 450 });
   fireEvent(bar, start);
   blankDragEvent(grid, "dragOver", 650);
   fireEvent.dragEnd(bar);
@@ -1327,8 +1421,8 @@ it("已有多日排期可移到下方留白并拉伸，取消拖动或外部拖�
   expect((screen.getByLabelText("开始日期") as HTMLInputElement).value).toBe(currentWeekDay(0));
   fireEvent(bar, start);
   blankDragEvent(grid, "drop", 650);
-  expect((screen.getByLabelText("开始日期") as HTMLInputElement).value).toBe(currentWeekDay(3));
-  expect((screen.getByLabelText("结束日期") as HTMLInputElement).value).toBe(currentWeekDay(4));
+  expect((screen.getByLabelText("开始日期") as HTMLInputElement).value).toBe(currentWeekDay(2));
+  expect((screen.getByLabelText("结束日期") as HTMLInputElement).value).toBe(currentWeekDay(3));
   fireEvent.dragStart(bar.querySelector(".schedule-handle.end")!, { dataTransfer: transfer });
   blankDragEvent(grid, "drop", 950);
   expect((screen.getByLabelText("结束日期") as HTMLInputElement).value).toBe(currentWeekDay(6));

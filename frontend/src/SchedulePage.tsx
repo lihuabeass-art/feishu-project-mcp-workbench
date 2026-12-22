@@ -62,6 +62,7 @@ import {
   settleSchedule,
   shiftSchedule,
   validSchedule,
+  type ScheduleDates,
   type ScheduleQuickPreset,
   type ScheduleTarget,
 } from "./scheduleSession";
@@ -184,6 +185,21 @@ const addDays = (value: string, days: number) => {
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
 };
+
+function draggedDates(dates: ScheduleDates, drag: Drag, day: string) {
+  if (drag.kind === "new") return { start: day, end: addDays(day, Math.max(1, scheduleSpanDays(dates)) - 1) };
+  if (drag.kind === "move") return shiftSchedule(dates, drag.grabbed, day);
+  return resizeSchedule(dates, drag.kind, day);
+}
+
+function visibleColumns(days: string[], dates: ScheduleDates) {
+  const startCol = Math.max(0, days.findIndex((day) => day >= dates.start));
+  const endCol = days.reduce((last, day, index) => day <= dates.end ? index : last, 0);
+  return { startCol, endCol };
+}
+
+const dragLabels = { new: "安排日期", move: "移动排期", start: "调整开始日期", end: "调整结束日期" };
+
 const today = (date = new Date()) => {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Shanghai",
@@ -194,8 +210,8 @@ const today = (date = new Date()) => {
   const part = (type: string) => parts.find((entry) => entry.type === type)!.value;
   return `${part("year")}-${part("month")}-${part("day")}`;
 };
-const monday = (value: string) =>
-  addDays(value, -((new Date(`${value}T00:00:00Z`).getUTCDay() + 6) % 7));
+const weekdayOf = (value: string) => (new Date(`${value}T00:00:00Z`).getUTCDay() + 6) % 7;
+const monday = (value: string) => addDays(value, -weekdayOf(value));
 const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
 // 节点实例 ID 随事项变化，使用节点名称保证相同环节跨事项保持同色。
 const nodeColorStyle = (record: ScheduleRecord): React.CSSProperties => {
@@ -546,9 +562,11 @@ export function SchedulePage({
   const [reviewOpen, setReviewOpen] = useState(false);
   const scheduleReviewBlockedIds = useRef("");
   const [hoveredTarget, setHoveredTarget] = useState<{ id: string; owner?: string }>();
-  const [preview, setPreview] = useState<{ id: string; start: string; end: string } | null>(null);
+  const [dragPreview, setPreview] = useState<(ScheduleDates & { id: string; kind: Drag["kind"] }) | null>(null);
   const drag = useRef<Drag | null>(null);
-  const blankGridRef = useRef<HTMLDivElement>(null);
+  const daysRef = useRef<HTMLDivElement>(null);
+  const droppedColumn = useRef<number | null>(null);
+  const dragLayerRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const reviewBackdropRef = useRef<HTMLDivElement>(null);
@@ -1326,12 +1344,12 @@ export function SchedulePage({
   const personItemKey = (entry: Entry, owner: string) =>
     JSON.stringify([groupKey(entry, owner), view === "people" ? scheduleItemKey(entry.identity) : itemIdentityKey(entry)]);
 
-  const inWindow = (entry: Entry) => validSchedule(entry.dates) &&
-    entry.dates.start <= windowEnd && entry.dates.end >= windowStart;
+  const inWindow = (dates: ScheduleDates) => validSchedule(dates) &&
+    dates.start <= windowEnd && dates.end >= windowStart;
   const selectPoolRow = (entry: Entry, owner: string, locateWeek = false) => {
     selectPersonRow(entry, owner);
     const targetWeek = validSchedule(entry.dates)
-      ? (locateWeek || !inWindow(entry) ? monday(entry.dates.start) : week)
+      ? (locateWeek || !inWindow(entry.dates) ? monday(entry.dates.start) : week)
       : monday(today());
     if (targetWeek !== week) setWeek(targetWeek);
     setPoolSelection({ identity: JSON.stringify(entry.identity), owner, view, week: targetWeek });
@@ -1350,9 +1368,7 @@ export function SchedulePage({
   const matchesPoolItem = (entry: Entry, owner: string) => poolEntry &&
     scheduleItemKey(entry.identity) === scheduleItemKey(poolEntry.identity) &&
     (view !== "people" || owner === activePoolSelection?.owner);
-  const scheduled = calendarEntries.filter(
-    inWindow,
-  );
+  const scheduled = calendarEntries.filter((entry) => inWindow(entry.dates));
   const scheduledEntries = new Set(scheduled);
   const recordsByItem = useMemo(() => {
     const index = new Map<string, ScheduleRecord[]>();
@@ -1434,14 +1450,7 @@ export function SchedulePage({
     // A lane can be reused by checking its last end only when dates are processed left to right.
     const chronological = sorted.filter((entry) => scheduledEntries.has(entry)).sort((a, b) => a.dates.start.localeCompare(b.dates.start));
     const bars = chronological.map((entry) => {
-      const startCol = Math.max(
-        0,
-        days.findIndex((day) => day >= entry.dates.start),
-      );
-      const endCol = days.reduce(
-        (value, day, index) => (day <= entry.dates.end ? index : value),
-        0,
-      );
+      const { startCol, endCol } = visibleColumns(days, entry.dates);
       let lane = laneLastEndCol.findIndex((lastEnd) => lastEnd < startCol);
       if (lane === -1) {
         lane = laneLastEndCol.length;
@@ -1915,83 +1924,115 @@ export function SchedulePage({
     setReviewOpen(false);
   };
 
-  const startDrag = (event: DragEvent, entry: Entry, kind: Drag["kind"], grabbed: string) => {
+  const startDrag = (event: DragEvent, entry: Entry, kind: Drag["kind"], grabbed = "") => {
     if (!canEdit(entry)) {
       event.preventDefault();
       return;
     }
     drag.current = { id: entry.id, kind, grabbed };
     preloadedSession?.onInteraction?.();
+    setHoveredTarget(undefined);
     setDragging(true);
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", entry.id);
-    setDefectSelection(null);
-    setSelected(entry.id);
+    // 用日期浮层替代浏览器截取的整张卡片，避免遮挡落点。
+    event.dataTransfer.setDragImage?.(document.createElement("canvas"), 0, 0);
   };
 
-  const previewDay = (day: string) => {
-    const current = drag.current;
-    const entry = entries.find((item) => item.id === current?.id);
-    if (!current || !entry) return;
-    const span = Math.max(1, scheduleSpanDays(entry.dates) || 1);
-    const dates =
-      current.kind === "new"
-        ? { start: day, end: addDays(day, span - 1) }
-        : current.kind === "move"
-          ? shiftSchedule(entry.dates, current.grabbed, day)
-          : resizeSchedule(entry.dates, current.kind, day);
-    if (dates)
-      setPreview((old) =>
-        old?.id === entry.id && old.start === dates.start && old.end === dates.end
-          ? old
-          : { id: entry.id, ...dates },
-      );
-  };
-
-  const dropDay = (event: DragEvent, day: string) => {
-    event.preventDefault();
-    const current = drag.current;
+  const endDrag = () => {
     drag.current = null;
     setDragging(false);
     setPreview(null);
-    if (!current || busyRef.current) return;
-    update(current.id, (entry) => {
-      if (!canEdit(entry)) return entry;
-      const span = Math.max(1, scheduleSpanDays(entry.dates) || 1);
-      const dates =
-        current.kind === "new"
-          ? { start: day, end: addDays(day, span - 1) }
-          : current.kind === "move"
-            ? shiftSchedule(entry.dates, current.grabbed, day)
-            : resizeSchedule(entry.dates, current.kind, day);
-      return dates ? editSchedule(entry, dates) : entry;
-    });
   };
 
-  const blankDropDay = (clientX: number) => {
-    const rect = blankGridRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return null;
-    // 名称列下方没有日期归属，默认排入当前窗口内的今天或窗口首日。
-    if (clientX < rect.left) {
-      return currentToday >= windowStart && currentToday <= windowEnd
+  // 抓取、预览和松手都沿用同一条日期轴，不受排期条内边距和横向滚动影响。
+  const columnAt = (clientX: number) => {
+    const rect = daysRef.current?.getBoundingClientRect();
+    if (!rect || !rect.width || !Number.isFinite(clientX)) return null;
+    return Math.floor(((clientX - rect.left) / rect.width) * days.length);
+  };
+
+  const calendarDayAt = (event: DragEvent, current: Drag) => {
+    const headerDay = (event.target as Element).closest<HTMLElement>("[data-schedule-day]")?.dataset.scheduleDay;
+    if (headerDay) return headerDay;
+    const column = columnAt(event.clientX);
+    if (column === null) return null;
+    if (column < 0) {
+      // 从池中拖入名称列沿用快速排入规则，移动和拉伸则吸附到首列。
+      return current.kind === "new" && currentToday >= windowStart && currentToday <= windowEnd
         ? currentToday
         : windowStart;
     }
-    const index = Math.min(days.length - 1, Math.floor(((clientX - rect.left) / rect.width) * days.length));
-    return days[index];
+    return days[Math.min(days.length - 1, column)];
   };
 
-  const poolDrop = (event: DragEvent) => {
-    event.preventDefault();
+  const previewDay = (event: DragEvent) => {
     const current = drag.current;
-    drag.current = null;
-    setDragging(false);
-    setPreview(null);
-    if (!current || current.kind === "new" || busyRef.current) return;
+    if (!current) return;
+    const day = calendarDayAt(event, current);
+    const entry = entries.find((item) => item.id === current.id);
+    if (!day || !entry || !canEdit(entry)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    // 同一列内只移动浮层，不逐像素重绘整张甘特图。
+    const layer = dragLayerRef.current;
+    if (layer) {
+      layer.style.setProperty("--drag-x", `${event.clientX}px`);
+      layer.style.setProperty("--drag-y", `${event.clientY}px`);
+      layer.classList.toggle("above", event.clientY > window.innerHeight - 100);
+    }
+    const dates = draggedDates(entry.dates, current, day);
+    setPreview((old) => {
+      if (!dates) return null;
+      return old?.id === current.id && old.start === dates.start && old.end === dates.end
+        ? old : { id: current.id, kind: current.kind, ...dates };
+    });
+  };
+
+  const dropDay = (event: DragEvent) => {
+    const current = drag.current;
+    if (!current) return;
+    event.preventDefault();
+    const day = calendarDayAt(event, current);
+    endDrag();
+    if (!day || busyRef.current) return;
+    // 落下后再打开检查器，避免拖动中日期列因三栏布局切换而移位。
+    const target = entries.find((item) => item.id === current.id);
+    if (!target || !canEdit(target)) return;
+    const dates = draggedDates(target.dates, current, day);
+    if (!dates) return;
+    const anchor = current.kind === "start" || current.kind === "end" ? dates[current.kind] : day;
+    droppedColumn.current = days.indexOf(anchor);
+    selectPersonRow(target, target.record.ownerId || "");
+    update(current.id, (entry) => canEdit(entry) ? editSchedule(entry, dates) : entry);
+  };
+
+  useLayoutEffect(() => {
+    if (dragging || droppedColumn.current === null) return;
+    // 检查器展开可能遮住刚放下的日期，只在必要时横向滚动甘特图。
+    const column = daysRef.current?.children[droppedColumn.current]?.getBoundingClientRect();
+    droppedColumn.current = null;
+    const viewport = calendarScrollRef.current;
+    if (!column || !viewport) return;
+    const bounds = viewport.getBoundingClientRect();
+    if (column.right > bounds.right) viewport.scrollLeft += column.right - bounds.right;
+    else if (column.left < bounds.left) viewport.scrollLeft -= bounds.left - column.left;
+  }, [dragging]);
+
+  const poolDrop = (event: DragEvent) => {
+    const current = drag.current;
+    if (!current) return;
+    event.preventDefault();
+    endDrag();
+    if (current.kind !== "move" || busyRef.current) return;
     update(current.id, (entry) =>
-      !hasBaselineSchedule(entry.baseline) ? revertSchedule(entry) : entry,
+      canEdit(entry) && !hasBaselineSchedule(entry.baseline) ? revertSchedule(entry) : entry,
     );
   };
+
+  const preview = dragPreview && inWindow(dragPreview) ? dragPreview : null;
+  const previewColumns = preview && visibleColumns(days, preview);
+  const previewGridColumn = previewColumns ? `${previewColumns.startCol + 1} / ${previewColumns.endCol + 2}` : undefined;
 
   function openReviewOrValidate() {
     if (busyRef.current || readUnavailable) return;
@@ -2540,8 +2581,7 @@ export function SchedulePage({
                     onDragOver={(event) => {
                       const dragged = entries.find((item) => item.id === drag.current?.id);
                       if (
-                        drag.current &&
-                        drag.current.kind !== "new" &&
+                        drag.current?.kind === "move" &&
                         dragged &&
                         !hasBaselineSchedule(dragged.baseline)
                       ) {
@@ -2623,12 +2663,8 @@ export function SchedulePage({
                                   type="button"
                                   className="schedule-pending-item"
                                   draggable={canEdit(entry)}
-                                  onDragStart={(event) => startDrag(event, entry, "new", "")}
-                                  onDragEnd={() => {
-                                    drag.current = null;
-                                    setDragging(false);
-                                    setPreview(null);
-                                  }}
+                                  onDragStart={(event) => startDrag(event, entry, "new")}
+                                  onDragEnd={endDrag}
                                   onClick={() => selectPoolRow(entry, owner)}
                                 >
                                   <span className="schedule-pending-head">
@@ -2712,12 +2748,8 @@ export function SchedulePage({
                                   type="button"
                                   className={`schedule-outside-item ${entry.id === selected ? "selected" : ""}`}
                                   draggable={canEdit(entry)}
-                                  onDragStart={(event) => startDrag(event, entry, "new", "")}
-                                  onDragEnd={() => {
-                                    drag.current = null;
-                                    setDragging(false);
-                                    setPreview(null);
-                                  }}
+                                  onDragStart={(event) => startDrag(event, entry, "new")}
+                                  onDragEnd={endDrag}
                                   onClick={() => selectPoolRow(entry, owner)}
                                 >
                                   <span className="schedule-pending-head">
@@ -2786,7 +2818,40 @@ export function SchedulePage({
                   </aside>
                 )}
 
-                <div className="schedule-main" ref={calendarScrollRef} role="region" aria-label="排期甘特图" tabIndex={0}>
+                <div
+                  className="schedule-main"
+                  ref={calendarScrollRef}
+                  role="region"
+                  aria-label="排期甘特图"
+                  tabIndex={0}
+                  onDragOver={previewDay}
+                  onDrop={dropDay}
+                  onDragLeave={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPreview(null);
+                  }}
+                >
+                  {dragging && createPortal(
+                    <div className="schedule-drag-layer" ref={dragLayerRef}>
+                      {preview && (
+                        <div className="schedule-preview" role="status">
+                          <div className="schedule-preview-head">
+                            <CalendarDays size={14} aria-hidden="true" />
+                            {dragLabels[preview.kind]}
+                            <strong>{scheduleSpanDays(preview)} 天</strong>
+                          </div>
+                          <div className="schedule-preview-dates">
+                            <time dateTime={preview.start}>{preview.start}</time>
+                            {preview.start !== preview.end ? (
+                              <> → <time dateTime={preview.end}>{preview.end}</time></>
+                            ) : (
+                              <span>周{weekdays[weekdayOf(preview.start)]}</span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>,
+                    document.body,
+                  )}
                   <ScheduleScrollbars scrollRef={calendarScrollRef} calendarRef={calendarRef} headerRef={calendarHeaderRef} />
                   {calendarLoading && !currentHistory && <div className="banner" role="status">{viewingHistory ? "正在读取历史排期…" : "正在读取日历排期…"}</div>}
                   {calendarFailed && (view === "people" || !managedCalendar || !currentHistory) && (
@@ -2796,7 +2861,7 @@ export function SchedulePage({
                     </div>
                   )}
                   <div
-                    className={`schedule-calendar is-${view}`}
+                    className={`schedule-calendar is-${view}${dragging ? " is-dragging" : ""}`}
                     ref={calendarRef}
                     style={{ "--schedule-cols": days.length } as React.CSSProperties}
                   >
@@ -2805,10 +2870,9 @@ export function SchedulePage({
                         <span>事项 / 节点归属</span>
                         <small>共 {rows.length} 项</small>
                       </div>
-                      <div className="schedule-days">
+                      <div className="schedule-days" ref={daysRef}>
                         {days.map((day) => {
-                          const weekdayIndex =
-                            (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
+                          const weekdayIndex = weekdayOf(day);
                           const isWeekend = weekdayIndex >= 5;
                           const isToday = day === currentToday;
                           return (
@@ -2817,16 +2881,11 @@ export function SchedulePage({
                               className={[
                                 isWeekend && "weekend",
                                 isToday && "today",
+                                preview && day >= preview.start && day <= preview.end && "in-preview",
                               ]
                                 .filter(Boolean)
                                 .join(" ")}
-                              onDragOver={(event) => {
-                                if (drag.current) {
-                                  event.preventDefault();
-                                  previewDay(day);
-                                }
-                              }}
-                              onDrop={(event) => dropDay(event, day)}
+                              data-schedule-day={day}
                             >
                               <span>
                                 {isToday ? "今天" : `周${weekdays[weekdayIndex]}`}
@@ -2838,15 +2897,9 @@ export function SchedulePage({
                       </div>
                     </div>
 
-                    {preview && preview.start <= windowEnd && preview.end >= windowStart && (
-                      <div className="schedule-preview">
-                        <span
-                          style={{
-                            gridColumn: `${Math.max(0, days.findIndex((day) => day >= preview.start)) + 1} / ${days.reduce((value, day, index) => (day <= preview.end ? index : value), 0) + 2}`,
-                          }}
-                        >
-                          {preview.start} → {preview.end}
-                        </span>
+                    {previewGridColumn && (
+                      <div className="schedule-preview-columns" aria-hidden="true">
+                        <span style={{ gridColumn: previewGridColumn }} />
                       </div>
                     )}
 
@@ -2917,39 +2970,9 @@ export function SchedulePage({
                                     } as React.CSSProperties)
                                   : undefined
                               }
-                              onDragOver={(event) => {
-                                if (drag.current) {
-                                  event.preventDefault();
-                                  const rect = event.currentTarget.getBoundingClientRect();
-                                  const col = Math.max(
-                                    0,
-                                    Math.min(
-                                      days.length - 1,
-                                      Math.floor(
-                                        ((event.clientX - rect.left) / rect.width) * days.length,
-                                      ),
-                                    ),
-                                  );
-                                  previewDay(days[col]);
-                                }
-                              }}
-                              onDrop={(event) => {
-                                const rect = event.currentTarget.getBoundingClientRect();
-                                const index = Math.max(
-                                  0,
-                                  Math.min(
-                                    days.length - 1,
-                                    Math.floor(
-                                      ((event.clientX - rect.left) / rect.width) * days.length,
-                                    ),
-                                  ),
-                                );
-                                dropDay(event, days[index]);
-                              }}
                             >
                               {days.map((day, dayIndex) => {
-                                const weekdayIndex =
-                                  (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
+                                const weekdayIndex = weekdayOf(day);
                                 return (
                                   <div
                                     key={day}
@@ -2996,6 +3019,7 @@ export function SchedulePage({
                                   const displayTitle =
                                     compactScheduleNodeName(entry.record.nodeName) ?? barTitleText;
                                   const spanDays = scheduleSpanDays(entry.dates);
+                                  const previewing = preview?.id === entry.id;
                                   const isBarHovered = hoveredTarget?.id === entry.id &&
                                     (view !== "people" || hoveredTarget.owner === owner);
                                   const ariaName = `${entry.record.title}${
@@ -3018,6 +3042,7 @@ export function SchedulePage({
                                           entry.dates.start < windowStart && "is-clipped-start",
                                           entry.dates.end > windowEnd && "is-clipped-end",
                                           isBarHovered && "is-hovered",
+                                          previewing && "is-drag-origin",
                                           rowSelected && entry.id === selected && "selected",
                                         ]
                                           .filter(Boolean)
@@ -3029,24 +3054,10 @@ export function SchedulePage({
                                         }}
                                         draggable={editable}
                                         onDragStart={(event) => {
-                                          setHoveredTarget(undefined);
-                                          const rect = event.currentTarget.getBoundingClientRect();
-                                          const width = rect.width / (endCol - startCol + 1);
-                                          const index = Math.max(
-                                            startCol,
-                                            Math.min(
-                                              endCol,
-                                              startCol +
-                                                Math.floor((event.clientX - rect.left) / width),
-                                            ),
-                                          );
+                                          const index = Math.max(startCol, Math.min(endCol, columnAt(event.clientX) ?? startCol));
                                           startDrag(event, entry, "move", days[index]);
                                         }}
-                                        onDragEnd={() => {
-                                          drag.current = null;
-                                          setDragging(false);
-                                          setPreview(null);
-                                        }}
+                                        onDragEnd={endDrag}
                                         onMouseEnter={() => highlightTarget(entry.id, owner)}
                                         onMouseLeave={() => clearTargetHighlight(entry.id, owner)}
                                         onFocus={() => highlightTarget(entry.id, owner)}
@@ -3064,8 +3075,7 @@ export function SchedulePage({
                                               draggable
                                               onDragStart={(event) => {
                                                 event.stopPropagation();
-                                                setHoveredTarget(undefined);
-                                                startDrag(event, entry, "start", entry.dates.start);
+                                                startDrag(event, entry, "start");
                                               }}
                                               aria-hidden="true"
                                             />
@@ -3093,15 +3103,23 @@ export function SchedulePage({
                                               draggable
                                               onDragStart={(event) => {
                                                 event.stopPropagation();
-                                                setHoveredTarget(undefined);
-                                                startDrag(event, entry, "end", entry.dates.end);
+                                                startDrag(event, entry, "end");
                                               }}
                                               aria-hidden="true"
                                             />
                                           )
                                         )}
                                       </button>
-                                      {isBarHovered && !drag.current && (
+                                      {previewing && (
+                                        <span
+                                          className="schedule-preview-bar"
+                                          style={{ gridColumn: previewGridColumn, gridRow: lane + 1 }}
+                                          aria-hidden="true"
+                                        >
+                                          {displayTitle}
+                                        </span>
+                                      )}
+                                      {isBarHovered && !dragging && (
                                         <span
                                           className={[
                                             "schedule-bar-popover",
@@ -3151,25 +3169,9 @@ export function SchedulePage({
                       );
                     })}
 
-                    <div
-                      className="schedule-blank-area"
-                      onDragOver={(event) => {
-                        if (!drag.current) return;
-                        const day = blankDropDay(event.clientX);
-                        if (!day) return;
-                        event.preventDefault();
-                        previewDay(day);
-                      }}
-                      onDrop={(event) => {
-                        const day = blankDropDay(event.clientX);
-                        if (day) dropDay(event, day);
-                      }}
-                    >
+                    <div className="schedule-blank-area">
                       <div className="schedule-empty-body">
-                        <div
-                          ref={blankGridRef}
-                          className="schedule-empty-grid"
-                        />
+                        <div className="schedule-empty-grid" />
                           {rows.length === 0 && !calendarLoading && !calendarFailed && <p className="schedule-empty">
                           {teamReadMessage || (noAssociatedSchedule
                             ? "当前账号暂无可显示的关联需求排期。"
