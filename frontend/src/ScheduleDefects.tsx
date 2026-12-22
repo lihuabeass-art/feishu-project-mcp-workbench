@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowUpRight, ChevronDown, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { ExternalLink } from "./ExternalLink";
+import { itemKey } from "./model";
 import { ScheduleDescription } from "./ScheduleDescription";
 import { ScheduleAvatar } from "./ScheduleAvatar";
 import { SchedulePoolList } from "./ScheduleScrollbars";
@@ -21,8 +22,12 @@ export type ScheduleDefect = {
 type DefectResult = { defects: ScheduleDefect[]; failed_projects: string[] };
 type DefectState = DefectResult & { key: string; auth: string; loading: boolean };
 
+export function defectItemId(defect: ScheduleDefect) {
+  return { project_key: defect.project, work_item_type_key: "issue", work_item_id: defect.item };
+}
+
 export function defectKey(defect: ScheduleDefect) {
-  return JSON.stringify([defect.project, "issue", defect.item]);
+  return itemKey({ id: defectItemId(defect) });
 }
 
 function priorityLevel(priority?: string | null) {
@@ -235,7 +240,7 @@ export function ScheduleDefectInspector({ defect, connection, projectName, workf
   const defectIdentity = JSON.stringify([connection, defect.project, defect.item]);
   const [urlState, setUrlState] = useState<{ identity: string; url?: string }>({ identity: defectIdentity });
   const itemUrl = urlState.identity === defectIdentity ? urlState.url : undefined;
-  const id = { project_key: defect.project, work_item_type_key: "issue", work_item_id: defect.item };
+  const id = defectItemId(defect);
   return <aside className="schedule-inspector" aria-label="缺陷详情">
     <div className="schedule-inspector-head">
       <strong>缺陷详情</strong>

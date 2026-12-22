@@ -23,7 +23,7 @@ import { ScheduleDescription } from "./ScheduleDescription";
 import { ScheduleAvatar, ScheduleAvatarCacheProvider } from "./ScheduleAvatar";
 import { ScheduleNodeOwners, ScheduleParallelNodesSummary } from "./ScheduleNodeOwners";
 import { sortScheduleCurrentNodes } from "./scheduleNodeOrder";
-import { defectKey, ScheduleDefectInspector, ScheduleDefectList, useScheduleDefects, type ScheduleDefect } from "./ScheduleDefects";
+import { defectItemId, defectKey, ScheduleDefectInspector, ScheduleDefectList, useScheduleDefects, type ScheduleDefect } from "./ScheduleDefects";
 import { useScrollIsolation } from "./useScrollIsolation";
 import { nodeWorkflowActionIds, Workflow, type WorkflowItem, type WorkflowNavigationState, type WorkflowSubmit } from "./Workflow";
 import { draftKey, readDraft } from "./workflowDrafts";
@@ -1165,13 +1165,15 @@ export function SchedulePage({
   const loadedOwnerKeys = new Set(loadedSchedulePeople
     .filter((owner) => owner.id && (!read?.connection || !owner.connection || owner.connection === read.connection))
     .map((owner) => JSON.stringify([owner.project || null, owner.id])));
-  const defects = defectRead.defects.flatMap((defect) => {
-    if ((project && defect.project !== project) || !matchesRelatedProject(defect.project, itemProjects(defectKey(defect)))) return [];
+  // 状态流缺陷没有排期节点。先按空间和负责人确定候选，再按所选项目筛选清单。
+  const scopedDefects = defectRead.defects.flatMap((defect) => {
+    if (project && defect.project !== project) return [];
     const owners = defect.owners.filter((owner) => view === "mine" ? owner.id === read?.currentUserId
       : (!person.length || person.includes(owner.id)) && (loadedOwnerKeys.has(JSON.stringify([defect.project, owner.id]))
         || loadedOwnerKeys.has(JSON.stringify([null, owner.id]))));
     return owners.length ? [{ ...defect, owners }] : [];
   });
+  const defects = scopedDefects.filter((defect) => matchesRelatedProject(defect.project, itemProjects(defectKey(defect))));
   const selectedDefectKey = defectSelection ? defectKey(defectSelection.defect) : "";
   const liveDefect = defects.find((defect) => defectKey(defect) === selectedDefectKey);
   const selectedDefect = defectSelection?.auth === defectRead.auth && defectRead.ready
@@ -1190,15 +1192,18 @@ export function SchedulePage({
       : "暂未取得人员排期，请重新读取。"
     : "";
   const noAssociatedSchedule = view === "people" && livePeopleComplete && filterEntries.length === 0;
-  const projectItems = [];
+  const projectItems: { id: WorkflowItem["id"]; related_projects: RelatedProject[] }[] = [];
   let hasUnreadProjects = false;
+  const addProjectItem = (id: WorkflowItem["id"]) => {
+    const projects = itemProjects(itemKey({ id }));
+    if (projects === undefined) hasUnreadProjects = true;
+    else projectItems.push({ id, related_projects: projects });
+  };
   for (const entry of filterEntries) {
     if (project && entry.identity.project !== project) continue;
-    const item = workflowItemFor(entry);
-    const projects = itemProjects(itemKey(item));
-    if (projects === undefined) hasUnreadProjects = true;
-    else projectItems.push({ id: item.id, related_projects: projects });
+    addProjectItem(workflowItemFor(entry).id);
   }
+  for (const defect of scopedDefects) addProjectItem(defectItemId(defect));
   const relatedProjectOptions = projectFilterOptions(projectItems, snapshot?.workspace_catalog || [], "", "");
   if (hasUnreadProjects) {
     relatedProjectOptions.push({ value: unreadRelatedProject, label: "项目信息未读取" });
@@ -3412,11 +3417,7 @@ export function SchedulePage({
               <Workflow
                 key={JSON.stringify([workflow.context, defectKey(directDefectWorkflow.defect)])}
                 item={{
-                  id: {
-                    project_key: directDefectWorkflow.defect.project,
-                    work_item_type_key: "issue",
-                    work_item_id: directDefectWorkflow.defect.item,
-                  },
+                  id: defectItemId(directDefectWorkflow.defect),
                   name: directDefectWorkflow.defect.title,
                 }}
                 available

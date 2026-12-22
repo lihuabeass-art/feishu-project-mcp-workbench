@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { cachedItemDetail, getWorkflowActions, refreshItemDetail } from "./api";
 import { SchedulePage, type ScheduleGuard, type ScheduleSessionController } from "./SchedulePage";
 import type { ScheduleRead } from "./scheduleApi";
+import type { CachedItem, Snapshot } from "./types";
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({ ...await importOriginal<typeof import("@tauri-apps/api/core")>(), invoke: vi.fn() }));
 vi.mock("./api", async (importOriginal) => ({ ...await importOriginal<typeof import("./api")>(),
@@ -37,6 +38,45 @@ beforeEach(() => {
   vi.mocked(getWorkflowActions).mockResolvedValue({ version: "current", actions: [{ id: "state:fix", kind: "state", label: "解决缺陷", fields: [] }] });
 });
 afterEach(() => { cleanup(); vi.resetAllMocks(); localStorage.clear(); });
+
+it("没有排期节点时，仍能在当前空间按本人缺陷的所属项目筛选并直接切换项目", async () => {
+  const second = { ...mine, item: "101", title: "保存失败" };
+  const empty = { ...mine, item: "102", title: "无项目缺陷" };
+  const unread = { ...mine, item: "103", title: "未读项目缺陷" };
+  const outside = { ...mine, project: "outside", title: "另一空间缺陷" };
+  vi.mocked(invoke).mockImplementation(async (command) => command === "load_schedule_defects"
+    ? { defects: [mine, second, empty, unread, other, outside], failed_projects: [] } : { targets: [], complete: true });
+  const cached = (defect: typeof mine | typeof other, project?: string): CachedItem => ({
+    id: { ...id, project_key: defect.project, work_item_id: defect.item }, name: defect.title, project_name: defect.project,
+    related_projects: project ? [{ field_key: "project", id: project, name: project }] : [],
+    flow: { kind: "state", node_name: null, node_state_key: null, start_state_key_name: "待处理", end_state_key_name: null },
+    schedule: { start_raw: null, end_raw: null }, raw_json: "{}", identity_missing_flags: [], first_seen_at_ms: 0, last_seen_at_ms: 0, seen_count: 1,
+  });
+  const snapshot: Snapshot = {
+    items: [cached(mine, "项目甲"), cached(second, "项目乙"), cached(empty), cached(other, "同事项目"), cached(outside, "另一空间项目")],
+    workspace_catalog: [{ project_key: "space", name: "产业运营中心", simple_name: null, projects: [] }],
+    total: 5, sources: [], runs: [], last_success: null, config_path: "", db_path: "", credential_ready: true, credential_description: "",
+  };
+  render(<SchedulePage {...props} snapshot={snapshot}
+    preloadedSession={{ ...controller, read: { ...read, defectProjects: ["space", "outside"] } }} />);
+  fireEvent.click(await screen.findByRole("tab", { name: "未解决缺陷 5" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "筛选空间" }));
+  fireEvent.click(screen.getByRole("option", { name: "产业运营中心" }));
+  const open = () => fireEvent.click(screen.getByRole("combobox", { name: "筛选所属项目" }));
+  for (const [label, defect] of [["项目甲", mine], ["项目乙", second], ["未提供所属项目", empty], ["项目信息未读取", unread]] as const) {
+    open();
+    expect(screen.queryByRole("option", { name: "同事项目" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "另一空间项目" })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: label }));
+    expect(screen.getByRole("tab", { name: "未解决缺陷 1" })).toBeTruthy();
+    expect(within(screen.getByLabelText("未解决缺陷清单")).getByText(defect.title)).toBeTruthy();
+  }
+  fireEvent.click(screen.getByRole("button", { name: "人员排期" }));
+  open();
+  fireEvent.click(screen.getByRole("option", { name: "同事项目" }));
+  expect(screen.getByRole("tab", { name: "未解决缺陷 1" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /同事/ })).toBeTruthy();
+});
 
 it("自己的缺陷可打开说明和状态流程，人员排期按负责人展开，日历保持独立", async () => {
   render(<SchedulePage {...props} />);
