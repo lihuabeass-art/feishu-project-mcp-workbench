@@ -3328,6 +3328,12 @@ button.schedule-parallel-node-name:is(:hover, :focus-visible) {
   .schedule-days > div.today,
   .schedule-row-grid .today,
   .schedule-row.selected { background: var(--surface-selected); }
+  .schedule-days > div.in-preview { background: var(--surface-tint); }
+  .schedule-preview-columns > span {
+    background: var(--green);
+    border-color: var(--green);
+    opacity: 0.12;
+  }
   .schedule-node-owners-tooltip {
     background: var(--menu-bg);
   }
