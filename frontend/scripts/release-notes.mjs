@@ -75,10 +75,15 @@ const SCHEDULE_HIGHLIGHT_070 = [
   ].join("\n"),
 ].join("\n\n");
 
+const surpriseNotes = "一个小惊喜\n";
+
 function notesAt(cwd, target, previousTag) {
   const { commit } = target;
   const previous = previousRelease(cwd, target.version, previousTag, commit);
   const date = git(cwd, "show", "-s", "--format=%cs", commit);
+  if (target.version === "0.8.8") {
+    return { version: target.version, tag: target.tag, previousTag: previous, commit, date, markdown: surpriseNotes };
+  }
   if (!previous) {
     const introduction = target.tag
       ? git(cwd, "show", `${commit}:docs/first-release-notes.md`)
@@ -162,6 +167,9 @@ export function loadBuildReleaseNotes({ cwd = repository, env = process.env } = 
     return !saved || saved.version !== entry.version || saved.tag !== entry.tag || saved.commit !== entry.commit || typeof saved.markdown !== "string" || !saved.markdown.trim();
   }))) {
     throw new Error("历史版本记录与当前 tag 的可达版本不一致，不能用于本次构建");
+  }
+  if ([notes, ...(notes.history ?? [])].some((entry) => entry.version === "0.8.8" && entry.markdown !== surpriseNotes)) {
+    throw new Error("0.8.8 更新说明不一致，请重新生成构建记录");
   }
   return { ...notes, history: notes.history ?? history.map((entry) => notesAt(cwd, entry)) };
 }

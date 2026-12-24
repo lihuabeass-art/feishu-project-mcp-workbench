@@ -38,6 +38,36 @@ test("语义版本按数字与预发布标识排序，不受 tag 字典顺序影
   assert.equal(compareVersions("1.0.0+one", "1.0.0+two"), 0);
 });
 
+test("0.8.8 在预览、正式构建和历史记录中只展示一个小惊喜", (t) => {
+  const f = fixture(t);
+  f.git("tag", "v0.8.7");
+  const commit = f.commit("feat: 不应展示的内容");
+  assert.equal(f.notes({ version: "0.8.8" }).markdown, "一个小惊喜\n");
+  f.git("tag", "v0.8.8");
+  const release = f.notes({ tag: "v0.8.8" });
+  assert.equal(release.markdown, "一个小惊喜\n");
+  assert.equal(release.previousTag, "v0.8.7");
+  assert.equal(release.commit, commit);
+  f.commit("fix: 后续修复");
+  const next = f.notes({ version: "0.8.9" });
+  assert.equal(next.history[0].markdown, release.markdown);
+  assert.match(next.markdown, /后续修复/);
+});
+
+test("复用构建记录时拒绝当前或历史版本中不一致的 0.8.8 正文", (t) => {
+  const f = fixture(t);
+  for (const tag of ["v0.8.8", "v0.8.9"]) {
+    f.commit("feat: 示例");
+    f.git("tag", tag);
+    const { notes, notesFile } = writeReleaseArtifacts({ cwd: f.cwd, env: {} });
+    const load = () => loadBuildReleaseNotes({ cwd: f.cwd, env: { FSTODO_RELEASE_NOTES_FILE: notesFile } });
+    assert.deepEqual(load(), notes);
+    (tag === "v0.8.8" ? notes : notes.history[0]).markdown = "旧正文";
+    writeFileSync(notesFile, JSON.stringify(notes));
+    assert.throws(load, /0\.8\.8 更新说明不一致/);
+  }
+});
+
 test("用户指定版本只生成预览，不创建 tag 或改动工作区", (t) => {
   const f = fixture(t);
   f.commit("feat(work): 新增个人清单");
