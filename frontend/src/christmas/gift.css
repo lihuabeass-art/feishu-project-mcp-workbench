@@ -1,0 +1,323 @@
+/* 开场有自己的雪夜底图，在日间和暗黑模式下使用同一套贺卡配色。 */
+.christmas-gift {
+  --gift-gold: #ffe7ae;
+  --gift-light: #fff5de;
+  --gift-button: linear-gradient(#fff5d9, #ffe6ae 48%, #f4bf69);
+  --gift-button-hover: linear-gradient(#fffbec, #ffedbe 48%, #ffd180);
+  --gift-button-text: #692710;
+  --gift-button-shadow: 0 5px 16px #081b4966;
+  --gift-ink-shadow: 0 2px 8px #031336;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #061839;
+  color: var(--gift-light);
+  text-align: center;
+  user-select: none;
+  pointer-events: auto;
+  isolation: isolate;
+}
+.christmas-gift::backdrop {
+  background: transparent;
+}
+.christmas-night {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: max(100vw, 133vh);
+  height: max(100vh, 50vw);
+  background:
+    linear-gradient(#00143938, transparent 66%, #04113f5c),
+    url("../assets/christmas/night.webp") center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+.christmas-gift-heading {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 36%;
+  text-shadow: var(--gift-ink-shadow);
+  app-region: drag;
+}
+.christmas-signature {
+  position: absolute;
+  top: 6.5vh;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  padding-left: 0.3em;
+  font-size: clamp(11px, 2.34vh, 27px);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.3em;
+  color: var(--gift-gold);
+}
+.christmas-signature::before,
+.christmas-signature::after {
+  content: "✦";
+  display: block;
+  width: min(5.4em, 17vw);
+  font-size: 0.75em;
+  text-align: right;
+  background: linear-gradient(to right, transparent, #edd396) left center /
+    calc(100% - 1.6em) 1px no-repeat;
+}
+.christmas-signature::after {
+  transform: scaleX(-1);
+}
+.christmas-gift-heading h1 {
+  position: absolute;
+  left: 50%;
+  top: 18.9vh;
+  width: min(89vh, 84vw);
+  transform: translate(-50%, -50%);
+  margin: 0;
+  filter: drop-shadow(0 2px 6px #12213c);
+}
+.christmas-gift-heading img {
+  display: block;
+  width: 100%;
+}
+.christmas-gift-heading h1::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  -webkit-mask: url("../assets/christmas/greeting.svg") center / contain
+    no-repeat;
+  mask: url("../assets/christmas/greeting.svg") center / contain no-repeat;
+  background: linear-gradient(
+      105deg,
+      transparent 24%,
+      #fffef4e8 50%,
+      transparent 76%
+    )
+    136% 0 / 26% 100% no-repeat;
+}
+.christmas-gift-heading p {
+  position: absolute;
+  top: 31.2vh;
+  width: 100%;
+  transform: translateY(-50%);
+  margin: 0;
+  font-size: clamp(13px, min(3.35vh, 5vw), 44px);
+  line-height: 1.5;
+  letter-spacing: 0.12em;
+  color: var(--gift-light);
+}
+.christmas-gift .christmas-open,
+.christmas-gift .christmas-open:active:not(:disabled) {
+  position: absolute;
+  top: 36.5%;
+  bottom: 8%;
+  left: 50%;
+  width: min(50vh, 80vw);
+  padding: 0;
+  transform: translateX(-50%);
+  outline: none;
+  filter: none;
+  border-radius: 16px;
+  app-region: no-drag;
+}
+.christmas-parcel {
+  display: block;
+  position: relative;
+  aspect-ratio: 436 / 363;
+  pointer-events: none;
+}
+.christmas-open .christmas-parcel {
+  position: absolute;
+  width: min(46.5vh, 70vw);
+  top: 38.5%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 0.7vh 1.3vh #131c506e);
+}
+.christmas-box,
+.christmas-lid {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  background: url("../assets/christmas/parcel.webp") no-repeat;
+  background-size: 100% auto;
+}
+.christmas-box {
+  height: 55.6%;
+  bottom: 0;
+  background-position: center bottom;
+}
+.christmas-lid {
+  height: 61%;
+  top: 0;
+  background-position: center top;
+  transform-origin: 50% 83%;
+}
+.christmas-parcel::before {
+  content: "";
+  position: absolute;
+  inset: -18% -16%;
+  background: radial-gradient(ellipse, #ffbf6166, transparent 68%);
+}
+.christmas-open-label {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  position: absolute;
+  bottom: 2.7%;
+  left: 50%;
+  transform: translateX(-50%);
+  gap: 0.65em;
+  padding: 0 0.84em 0 1.1em;
+  width: min(36vh, 72vw);
+  min-width: 138px;
+  height: clamp(42px, 9.6vh, 118px);
+  border-radius: 999px;
+  border: max(1px, 0.2vh) solid var(--gift-light);
+  background: var(--gift-button);
+  box-shadow: var(--gift-button-shadow);
+  color: var(--gift-button-text);
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  white-space: nowrap;
+  font-size: clamp(16px, min(4.05vh, 7.5vw), 48px);
+}
+.christmas-open-label svg {
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
+}
+.christmas-gift .christmas-open:hover:not(:disabled) {
+  filter: none;
+}
+.christmas-open:hover .christmas-open-label {
+  background: var(--gift-button-hover);
+}
+.christmas-open:active .christmas-open-label {
+  transform: translate(-50%, 1px);
+}
+.christmas-open:focus-visible .christmas-open-label {
+  outline: 2px solid #27374c;
+  outline-offset: 2px;
+  box-shadow:
+    0 0 0 2px #fff6d8,
+    var(--gift-button-shadow);
+}
+.christmas-gift > .christmas-fx {
+  left: 50%;
+  top: 60%;
+  width: min(110vh, 146vw);
+  height: auto;
+  transform: translate(-50%, -50%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .christmas-gift-heading h1::after {
+    animation: christmas-foil 8s linear infinite;
+  }
+  .christmas-gift:not([data-opening="true"]) .christmas-parcel {
+    animation: christmas-wiggle 4.3s -0.48s ease-in-out infinite;
+  }
+  .christmas-gift[data-opening="true"] {
+    animation: christmas-reveal 0.62s 0.69s ease-in-out both;
+  }
+  .christmas-gift[data-opening="true"] .christmas-lid {
+    animation: christmas-unwrap 0.82s 0.11s cubic-bezier(0.16, 0.78, 0.36, 1)
+      both;
+  }
+  .christmas-gift[data-opening="true"] .christmas-open-label {
+    animation: christmas-reveal 0.21s ease-out both;
+  }
+  .christmas-gift[data-opening="true"] .christmas-gift-heading {
+    animation: christmas-reveal 0.43s ease-out both;
+  }
+  .christmas-open-label svg {
+    animation: christmas-arrow 2.3s ease-in-out infinite;
+  }
+}
+@keyframes christmas-foil {
+  0% {
+    background-position: -36% 0;
+  }
+  40%,
+  100% {
+    background-position: 136% 0;
+  }
+}
+@keyframes christmas-wiggle {
+  0%,
+  24%,
+  100% {
+    rotate: 0deg;
+  }
+  6%,
+  17% {
+    rotate: -1.4deg;
+  }
+  11%,
+  22% {
+    rotate: 1.4deg;
+  }
+}
+@keyframes christmas-reveal {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes christmas-unwrap {
+  from {
+    transform: none;
+    opacity: 1;
+  }
+  62% {
+    transform: translate(25%, -100%) rotate(-24deg);
+    opacity: 1;
+  }
+  to {
+    transform: translate(36%, -91%) rotate(-30deg);
+    opacity: 0;
+  }
+}
+@keyframes christmas-arrow {
+  50% {
+    transform: translateX(0.13em);
+  }
+}
+@media (max-aspect-ratio: 1/1) {
+  .christmas-night {
+    width: 100vw;
+    height: 100vh;
+    background: url("../assets/christmas/night-portrait.webp") center / 100%
+      100% no-repeat;
+  }
+  .christmas-gift-heading h1 {
+    width: 91vw;
+    top: 19vh;
+  }
+  .christmas-gift-heading p {
+    top: 29vh;
+  }
+  .christmas-open .christmas-parcel {
+    width: min(60vw, 39vh);
+    top: 29%;
+  }
+  .christmas-open-label {
+    bottom: 17%;
+    height: clamp(39px, 8vh, 84px);
+    font-size: clamp(15px, min(3.5vh, 6.5vw), 38px);
+    width: min(34vh, 62vw);
+  }
+  .christmas-gift > .christmas-fx {
+    top: 54%;
+  }
+}

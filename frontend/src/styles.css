@@ -1,5 +1,6 @@
 @import "./theme.css";
 @import "./pearl.css";
+@import "./christmas/christmas.css";
 
 :root {
   font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei", sans-serif;

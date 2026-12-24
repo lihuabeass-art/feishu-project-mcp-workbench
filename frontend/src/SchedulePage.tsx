@@ -21,6 +21,8 @@ import { fitScheduleView, scheduleViewsKey, validViewDate, type ScheduleViewSett
 import { Select } from "./Select";
 import { ScheduleDescription } from "./ScheduleDescription";
 import { ScheduleAvatar, ScheduleAvatarCacheProvider } from "./ScheduleAvatar";
+import { useChristmasAppearance } from "./ThemeProvider";
+import { ChristmasGlobe, ChristmasPoolGift, ChristmasPortrait, ChristmasVillage } from "./christmas/ChristmasArt";
 import { ScheduleNodeOwners, ScheduleParallelNodesSummary } from "./ScheduleNodeOwners";
 import { sortScheduleCurrentNodes } from "./scheduleNodeOrder";
 import { defectItemId, defectKey, ScheduleDefectInspector, ScheduleDefectList, useScheduleDefects, type ScheduleDefect } from "./ScheduleDefects";
@@ -277,11 +279,14 @@ const encouragements = [
 ];
 
 function ScheduleGreeting({ person, name }: { person?: SchedulePerson; name?: string }) {
+  const christmas = useChristmasAppearance();
+  const [flight, setFlight] = useState(0);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
+    setNow(new Date());
     const timer = window.setInterval(() => setNow(new Date()), 60_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [christmas]);
   const parts = new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", weekday: "long", hour: "numeric", hourCycle: "h23",
   }).formatToParts(now);
@@ -291,12 +296,17 @@ function ScheduleGreeting({ person, name }: { person?: SchedulePerson; name?: st
   const day = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), now.getUTCHours() + 8) / 86_400_000);
   return (
     <div className="schedule-greeting" aria-label="今日问候">
-      <ScheduleAvatar person={person} />
+      {christmas ? (
+        <ChristmasPortrait flight={flight} fly={() => setFlight((n) => n + 1)}>
+          <ScheduleAvatar person={person} />
+        </ChristmasPortrait>
+      ) : <ScheduleAvatar person={person} />}
       <div className="schedule-greeting-copy">
         <div className="schedule-greeting-date">{greeting} {part("month")}月{part("day")}日{part("weekday")}</div>
         {name && <strong>{name}</strong>}
-        <p>{encouragements[day % encouragements.length]}</p>
+        <p>{christmas ? "圣诞快乐，愿你今天也有好心情。" : encouragements[day % encouragements.length]}</p>
       </div>
+      {christmas && <ChristmasVillage flight={flight} />}
     </div>
   );
 }
@@ -572,6 +582,7 @@ export function SchedulePage({
   const reviewBackdropRef = useRef<HTMLDivElement>(null);
   const reviewScrollRef = useScrollIsolation(reviewBackdropRef);
 
+  const christmas = useChristmasAppearance();
   const currentToday = today();
   const currentWeekStart = monday(currentToday);
   const isCurrentWeek = monday(week) === currentWeekStart;
@@ -2572,6 +2583,7 @@ export function SchedulePage({
                     {changedEntries.length > 0 && <span>含未同步草稿</span>}
                   </div>
                 </div>
+                {christmas && <ChristmasGlobe />}
               </div>
 
               <div className={`schedule-layout ${poolCollapsed ? "is-pool-collapsed" : ""} ${!selectedEntry && !selectedDefect ? "is-inspector-closed" : ""}`}>
@@ -2724,6 +2736,7 @@ export function SchedulePage({
                           })}
                           {pendingRows.length === 0 && !teamReadMessage && (
                             <p className="schedule-pool-empty">
+                              {christmas && <ChristmasPoolGift />}
                               暂无待排期事项
                             </p>
                           )}

@@ -7,10 +7,17 @@
     if (saved === "light" || saved === "dark") theme = saved;
   } catch {}
   try {
-    if (localStorage.getItem("fstodo.appearance.v1") === "pearl") {
-      appearance = "pearl";
-    }
+    const saved = localStorage.getItem("fstodo.appearance.v1");
+    if (saved === "pearl" || saved === "christmas") appearance = saved;
   } catch {}
+  const now = new Date();
+  if (now.getMonth() === 11 && now.getDate() === 25) {
+    let manualYear;
+    try {
+      manualYear = localStorage.getItem("fstodo.christmas.manualYear");
+    } catch {}
+    if (manualYear !== String(now.getFullYear())) appearance = "christmas";
+  }
   const resolved =
     theme === "system"
       ? window.matchMedia?.("(prefers-color-scheme: dark)").matches
@@ -24,12 +31,16 @@
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute(
       "content",
-      appearance === "pearl"
+      appearance === "christmas"
         ? resolved === "dark"
-          ? "#141724"
-          : "#f3f4fb"
-        : resolved === "dark"
-          ? "#141414"
-          : "#f3f5f3",
+          ? "#071523"
+          : "#f2f7f1"
+        : appearance === "pearl"
+          ? resolved === "dark"
+            ? "#141724"
+            : "#f3f4fb"
+          : resolved === "dark"
+            ? "#141414"
+            : "#f3f5f3",
     );
 })();

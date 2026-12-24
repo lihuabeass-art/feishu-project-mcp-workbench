@@ -18,6 +18,7 @@ vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn() }));
 const setWindowTheme =
   vi.fn<(theme: "light" | "dark" | null) => Promise<void>>();
 const showWindow = vi.fn<() => Promise<void>>();
+const ordinaryDate = new Date(2026, 11, 24, 10);
 
 let systemDark: boolean;
 let media: MediaQueryList;
@@ -44,6 +45,7 @@ function systemChanges(dark: boolean) {
 }
 
 beforeEach(() => {
+  vi.setSystemTime(ordinaryDate);
   vi.mocked(isTauri).mockReturnValue(false);
   setWindowTheme.mockReset().mockResolvedValue();
   showWindow.mockReset().mockResolvedValue();
@@ -90,7 +92,8 @@ it("首次跟随系统，系统主题变化即时生效，StrictMode 卸载后�
 });
 
 it("连续系统切换后恢复过渡，跨窗口切换期间卸载也不会留下全局禁用状态", () => {
-  vi.useFakeTimers();
+  vi.useRealTimers();
+  vi.useFakeTimers({ now: ordinaryDate });
   const mounted = mount();
   act(() => vi.advanceTimersByTime(1));
   expect(document.documentElement.hasAttribute("data-theme-switching")).toBe(
@@ -180,7 +183,7 @@ it("打开菜单展示明暗模式和主题风格，Escape 关闭且不改变主
   const trigger = screen.getByRole("button", { name: "外观：跟随系统" });
   await user.click(trigger);
   expect(screen.getByRole("menu", { name: "外观：跟随系统" })).toBeTruthy();
-  expect(screen.getAllByRole("menuitemradio")).toHaveLength(5);
+  expect(screen.getAllByRole("menuitemradio")).toHaveLength(6);
   expect(screen.getByRole("group", { name: "主题风格" })).toBeTruthy();
   expect(
     screen
@@ -403,8 +406,32 @@ it("珍珠全息独立于明暗模式，保存后重载并继续跟随系统", a
   expect(localStorage.getItem(themeStorageKey)).toBe("system");
 });
 
+it("圣诞雪境可从外观菜单选择和重看，按钮仅在该风格下出现", async () => {
+  vi.mocked(window.matchMedia).mockImplementation((query) =>
+    query.includes("reduced-motion") ? ({ matches: true } as MediaQueryList) : media,
+  );
+  mount();
+  await choose("圣诞雪境");
+  expect(document.documentElement.dataset.appearance).toBe("christmas");
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "外观：跟随系统 圣诞雪境" });
+  await user.click(trigger);
+  const replay = screen.getByRole("menuitem", { name: "重看圣诞礼物" });
+  expect(fireEvent.wheel(replay, { deltaY: 100 })).toBe(false);
+  await user.click(replay);
+  expect(await screen.findByRole("dialog", { name: "Merry Christmas" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "拆开礼物" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  await choose("经典绿意");
+  expect(document.documentElement.dataset.appearance).toBe("classic");
+  await user.click(screen.getByRole("button", { name: "外观：跟随系统" }));
+  expect(screen.queryByRole("menuitem", { name: "重看圣诞礼物" })).toBeNull();
+});
+
 it("跨窗口快速切换风格后恢复过渡，清除偏好与卸载不会留下临时标记", () => {
-  vi.useFakeTimers();
+  vi.useRealTimers();
+  vi.useFakeTimers({ now: ordinaryDate });
   const mounted = mount();
   for (const value of ["pearl", "classic", "pearl"]) {
     act(() =>

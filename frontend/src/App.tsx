@@ -90,6 +90,7 @@ import { McpConnectionStatus, type ConnectionCheckResult } from "./McpConnection
 import { SettingsSaveStatus, type SaveFeedback } from "./SettingsSaveStatus";
 import { ThemeProvider } from "./ThemeProvider";
 import { ThemeControl } from "./ThemeControl";
+import { ChristmasForest, ChristmasGarland, ChristmasVillage } from "./christmas/ChristmasArt";
 import { WindowControls } from "./WindowControls";
 import { CompactWorkspace } from "./CompactWorkspace";
 import { WorkTypeTabs } from "./WorkTypeTabs";
@@ -2312,6 +2313,7 @@ function Workspace() {
             <p className="sidebar-empty">暂无事项类型</p>
           )}
         </div>
+        <ChristmasForest />
         <div className="sidebar-bottom">
           <button
             className={view === "settings" ? "nav-item active" : "nav-item"}
@@ -2338,6 +2340,7 @@ function Workspace() {
                   ? "事项安排"
                 : "连接与配置"}
           </span>
+          <ChristmasGarland />
           <div className="topbar-actions" data-tauri-drag-region={displayMode.windowChrome ? "false" : undefined}>
             <span className="topbar-right">
               <Cloud size={15} />
@@ -2412,6 +2415,7 @@ function Workspace() {
                           : "每 2 分钟自动同步"}
                   </p>
                 </div>
+                <ChristmasVillage />
                 <div className="overview-actions">
                   <label className="sr-only" htmlFor="sync-source">
                     显示来源

@@ -4,6 +4,7 @@ import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within }
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { SchedulePage, type ScheduleSessionController } from "./SchedulePage";
+import { ThemeProvider } from "./ThemeProvider";
 import { cachedItemDetail, getWorkflowActions, refreshItemDetail } from "./api";
 import { saveWorkflowSkipConfirmation } from "./workflowPreferences";
 import type { Snapshot, WorkflowAction, WorkflowOptions, WorkflowResult } from "./types";
@@ -630,6 +631,40 @@ it.each([true, false])("零来源不再占用常驻说明栏（完整性标记 %
   await screen.findByLabelText("今日问候");
   expect(document.querySelector(".schedule-scope")).toBeNull();
   expect(screen.queryByText(/无可执行来源|完整读取|部分读取失败/)).toBeNull();
+});
+
+it("圣诞跨零点开场和拆礼保留已打开的排期核对及草稿，不关闭会话或提交", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 24, 23, 59, 59));
+  localStorage.clear();
+  try {
+    const read = data();
+    read.sources = [{ id: "s", name: "来源", complete: true }];
+    read.complete = true;
+    vi.mocked(loadScheduleSession).mockResolvedValue(read);
+    await act(async () => { render(<ThemeProvider><SchedulePage onGuardChange={vi.fn()} requestReload={vi.fn()} /></ThemeProvider>); });
+    fireEvent.click(within(screen.getByLabelText("任务一快捷排期")).getByRole("button", { name: "今天" }));
+    fireEvent.click(screen.getByRole("button", { name: "核对并同步 (1)" }));
+    const review = screen.getByRole("dialog", { name: "核对排期变更并同步" });
+    const before = review.textContent;
+    act(() => { vi.advanceTimersByTime(1000); });
+    const gift = screen.getByRole("dialog", { name: "Merry Christmas" });
+    fireEvent.keyDown(gift, { key: "Escape" });
+    fireEvent.click(within(gift).getByRole("button", { name: "拆开礼物" }));
+    act(() => { vi.advanceTimersByTime(1400); });
+    expect(screen.getByRole("dialog", { name: "核对排期变更并同步" })).toBe(review);
+    expect(review.textContent).toBe(before);
+    expect(screen.getByLabelText("今日问候").querySelector(".christmas-portrait .schedule-avatar")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "摇一摇雪人水晶球" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "打开圣诞小礼盒" })).toBeTruthy();
+    expect(closeScheduleSession).not.toHaveBeenCalled();
+    expect(submitScheduleTargets).not.toHaveBeenCalled();
+    expect(loadScheduleSession).toHaveBeenCalledTimes(1);
+  } finally {
+    cleanup();
+    localStorage.clear();
+    vi.useRealTimers();
+  }
 });
 
 it("概览保留头像与今日问候，日期统计标明草稿且保留真实读取失败反馈", async () => {

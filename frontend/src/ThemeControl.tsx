@@ -1,5 +1,6 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { useRef } from "react";
+import { Check, Gift, Monitor, Moon, Sun } from "lucide-react";
 import { useTheme, type Appearance, type Theme } from "./ThemeProvider";
 import { useScrollIsolation } from "./useScrollIsolation";
 
@@ -12,14 +13,18 @@ const modes = [
 const appearances = [
   { value: "classic", label: "经典绿意", description: "柔和自然 专注工作" },
   { value: "pearl", label: "珍珠全息", description: "虹彩光晕 通透玻璃" },
+  { value: "christmas", label: "圣诞雪境", description: "松林飘雪 小镇灯火" },
 ] as const;
 
 export function ThemeControl() {
   const menuScrollRef = useScrollIsolation();
-  const { theme, setTheme, appearance, setAppearance, error } = useTheme();
+  const replayWhenClosed = useRef(false);
+  const { theme, setTheme, appearance, setAppearance, replayGift, error } =
+    useTheme();
   const current = modes.find((mode) => mode.value === theme)!;
   const Icon = current.Icon;
-  const description = `外观：${current.label}${appearance === "pearl" ? " 珍珠全息" : ""}`;
+  const style = appearances.find((item) => item.value === appearance)!;
+  const description = `外观：${current.label}${appearance === "classic" ? "" : " " + style.label}`;
 
   return (
     <div className="theme-control">
@@ -32,8 +37,11 @@ export function ThemeControl() {
             title={description}
           >
             <Icon size={17} aria-hidden="true" />
-            {appearance === "pearl" && (
-              <span className="theme-appearance-dot" aria-hidden="true" />
+            {appearance !== "classic" && (
+              <span
+                className={`theme-appearance-dot ${appearance}`}
+                aria-hidden="true"
+              />
             )}
           </button>
         </DropdownMenu.Trigger>
@@ -44,6 +52,12 @@ export function ThemeControl() {
             align="end"
             sideOffset={8}
             collisionPadding={10}
+            onCloseAutoFocus={() => {
+              // 等外观菜单把焦点交还给触发按钮，拆礼后才能正确返回。
+              if (!replayWhenClosed.current) return;
+              replayWhenClosed.current = false;
+              replayGift();
+            }}
           >
             <DropdownMenu.Label className="theme-menu-label">
               明暗模式
@@ -97,6 +111,20 @@ export function ThemeControl() {
                 </DropdownMenu.RadioItem>
               ))}
             </DropdownMenu.RadioGroup>
+            {appearance === "christmas" && (
+              <>
+                <DropdownMenu.Separator className="theme-menu-separator" />
+                <DropdownMenu.Item
+                  className="theme-menu-item"
+                  onSelect={() => {
+                    replayWhenClosed.current = true;
+                  }}
+                >
+                  <Gift size={16} aria-hidden="true" />
+                  重看圣诞礼物
+                </DropdownMenu.Item>
+              </>
+            )}
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
